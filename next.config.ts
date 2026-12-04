@@ -2,6 +2,7 @@ import type { NextConfig } from "next";
 import path from "node:path";
 
 const nextConfig: NextConfig = {
+  output: "standalone",
   poweredByHeader: false,
   outputFileTracingRoot: path.join(__dirname),
   images: {
@@ -32,3 +33,9 @@ const nextConfig: NextConfig = {
 };
 
 export default nextConfig;
+
+if (process.argv.includes("dev")) {
+  void import("@opennextjs/cloudflare").then((m) =>
+    m.initOpenNextCloudflareForDev()
+  );
+}

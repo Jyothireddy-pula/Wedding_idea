@@ -1,9 +1,5 @@
-import { getGuestWorkspaceAction } from "@/app/actions/wedding";
-import { GuestWorkspace } from "@/components/guest/GuestWorkspace";
+import { redirect } from "next/navigation";
 
-export const dynamic = "force-dynamic";
-
-export default async function DiscoverPage() {
-  const initialData = await getGuestWorkspaceAction();
-  return <GuestWorkspace initialData={initialData} />;
+export default function DiscoverRedirect() {
+  redirect("/app");
 }

@@ -2,8 +2,8 @@ import { createSupabaseAdminClient } from "@/lib/db/supabase";
 import { createSeedDataset } from "@/lib/seed";
 
 /**
- * Seeds a live Supabase database with the demo Udaipur wedding and 10 Indian guest profiles.
- * Usage: set NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY, then run via tsx/ts-node.
+ * Seeds a live Supabase database with 1 active wedding ("Rohan & Ananya")
+ * and 8 realistic Indian guest profiles.
  */
 export async function seedLiveSupabase() {
   const admin = createSupabaseAdminClient();
@@ -15,25 +15,15 @@ export async function seedLiveSupabase() {
 
   const dataset = createSeedDataset();
 
-  const { error: orgErr } = await admin
-    .from("organizations")
-    .upsert(dataset.organizations, { onConflict: "id" });
-  if (orgErr) throw orgErr;
-
   const { error: eventErr } = await admin
     .from("events")
     .upsert(dataset.events, { onConflict: "id" });
   if (eventErr) throw eventErr;
 
-  const { error: usersErr } = await admin
-    .from("users")
-    .upsert(dataset.users, { onConflict: "id" });
-  if (usersErr) throw usersErr;
-
-  const { error: partErr } = await admin
-    .from("event_participants")
-    .upsert(dataset.participants, { onConflict: "id" });
-  if (partErr) throw partErr;
+  const { error: guestsErr } = await admin
+    .from("guests")
+    .upsert(dataset.guests, { onConflict: "id" });
+  if (guestsErr) throw guestsErr;
 
   const { error: swipesErr } = await admin
     .from("swipes")
@@ -52,7 +42,7 @@ export async function seedLiveSupabase() {
 
   return {
     seededEvents: dataset.events.length,
-    seededGuests: dataset.users.length,
+    seededGuests: dataset.guests.length,
     seededMatches: dataset.matches.length,
   };
 }

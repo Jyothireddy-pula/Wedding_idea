@@ -2,10 +2,9 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
 
 export interface AppSession {
-  userId: string;
-  eventId: string | null;
-  orgId: string | null;
-  role: "guest" | "planner";
+  guestId: string;
+  eventId: string;
+  role: "guest" | "admin";
   exp: number;
 }
 

@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { createFestiveAvatarDataUrl } from "@/lib/avatars";
-import { createSeedDataset, type SeedDataset } from "@/lib/seed";
+import { normalizePhoneE164 } from "@/lib/security/phone";
+import { createSeedDataset, DEMO_ADMIN_ID, type SeedDataset } from "@/lib/seed";
 import type {
+  AdminAccount,
   ChatMessage,
   EventLiveCounters,
   MatchRecord,
@@ -28,6 +29,15 @@ export function resetStoreForTests(): SeedDataset {
   return globalThis.__shaadisparkMvpStore;
 }
 
+export function findAdminByEmail(email: string): AdminAccount | null {
+  const store = getStore();
+  return (
+    store.admins.find(
+      (a) => a.email.toLowerCase() === email.trim().toLowerCase()
+    ) ?? null
+  );
+}
+
 export function findEventByPin(pin: string): WeddingEvent | null {
   const store = getStore();
   return store.events.find((e) => e.event_pin === pin.trim()) ?? null;
@@ -39,6 +49,7 @@ export function findEventById(eventId: string): WeddingEvent | null {
 }
 
 export function createEventInStore(input: {
+  adminId?: string;
   coupleNames: string;
   venue: string;
   weddingDate: string;
@@ -52,6 +63,7 @@ export function createEventInStore(input: {
 
   const ev: WeddingEvent = {
     id: randomUUID(),
+    created_by: input.adminId ?? DEMO_ADMIN_ID,
     couple_names: input.coupleNames,
     venue: input.venue,
     wedding_date: input.weddingDate,
@@ -64,6 +76,8 @@ export function createEventInStore(input: {
 }
 
 export function joinEventInStore(input: {
+  userId: string;
+  phoneNumber: string;
   eventPin: string;
   fullName: string;
   age: number;
@@ -72,7 +86,7 @@ export function joinEventInStore(input: {
   relationTag: string;
   promptAnswer: string;
   instagramHandle?: string;
-  photoDataUrl?: string;
+  photoUrls: string[];
 }): { event: WeddingEvent; guest: WeddingGuest } {
   const store = getStore();
   const event = findEventByPin(input.eventPin);
@@ -82,39 +96,43 @@ export function joinEventInStore(input: {
   if (new Date(event.expires_at).getTime() <= Date.now()) {
     throw new Error("This wedding room has closed");
   }
+  if (input.photoUrls.length < 1 || input.photoUrls.length > 3) {
+    throw new Error("Between 1 and 3 photos are required");
+  }
 
-  const initials = input.fullName
-    .split(/\s+/)
-    .map((p) => p[0] ?? "")
-    .join("")
-    .slice(0, 2);
+  const normalizedPhone = normalizePhoneE164(input.phoneNumber);
+  let guest = store.guests.find(
+    (g) => g.event_id === event.id && g.phone_number === normalizedPhone
+  );
 
-  const photoUrl =
-    input.photoDataUrl && input.photoDataUrl.startsWith("data:image/")
-      ? input.photoDataUrl
-      : createFestiveAvatarDataUrl({
-          initials: initials || "WG",
-          bgStart: "#7A1C24",
-          bgEnd: "#4A0F14",
-          accent: "#D4AF37",
-          motif: "lotus",
-        });
+  if (guest) {
+    guest.full_name = input.fullName;
+    guest.age = input.age;
+    guest.profession = input.profession;
+    guest.side = input.side;
+    guest.relation_tag = input.relationTag;
+    guest.prompt_answer = input.promptAnswer;
+    guest.instagram_handle = input.instagramHandle || null;
+    guest.photo_urls = input.photoUrls.slice(0, 3);
+  } else {
+    guest = {
+      id: randomUUID(),
+      user_id: input.userId,
+      event_id: event.id,
+      phone_number: normalizedPhone,
+      full_name: input.fullName,
+      age: input.age,
+      profession: input.profession,
+      side: input.side,
+      relation_tag: input.relationTag,
+      prompt_answer: input.promptAnswer,
+      instagram_handle: input.instagramHandle || null,
+      photo_urls: input.photoUrls.slice(0, 3),
+      created_at: new Date().toISOString(),
+    };
+    store.guests.push(guest);
+  }
 
-  const guest: WeddingGuest = {
-    id: randomUUID(),
-    event_id: event.id,
-    full_name: input.fullName,
-    age: input.age,
-    profession: input.profession,
-    side: input.side,
-    relation_tag: input.relationTag,
-    prompt_answer: input.promptAnswer,
-    instagram_handle: input.instagramHandle || null,
-    photo_url: photoUrl,
-    created_at: new Date().toISOString(),
-  };
-
-  store.guests.push(guest);
   return { event, guest };
 }
 

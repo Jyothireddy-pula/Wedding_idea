@@ -28,7 +28,7 @@ export function isAtLeast18YearsOld(dobIsoDate: string, today = new Date()): boo
 export const phoneSchema = z
   .string()
   .trim()
-  .min(10, "Enter a valid mobile number")
+  .min(10, "Enter a valid 10-digit mobile number")
   .max(18, "Phone number is too long")
   .transform((val, ctx) => {
     try {
@@ -42,6 +42,22 @@ export const phoneSchema = z
     }
   });
 
+export const adminLoginSchema = z.object({
+  email: z.string().trim().email("Enter a valid planner email"),
+  password: z.string().min(6, "Enter your password"),
+});
+
+export const sendGuestOtpSchema = z.object({
+  eventPin: z.string().trim().regex(/^\d{6}$/, "Enter the 6-digit Event PIN"),
+  phone: phoneSchema,
+});
+
+export const verifyGuestOtpSchema = z.object({
+  eventPin: z.string().trim().regex(/^\d{6}$/, "Enter the 6-digit Event PIN"),
+  phone: phoneSchema,
+  otpCode: z.string().trim().regex(/^\d{6}$/, "Enter the 6-digit SMS OTP"),
+});
+
 export const createEventSchema = z
   .object({
     coupleNames: z.string().trim().min(3, "Enter couple names").max(120),
@@ -49,10 +65,15 @@ export const createEventSchema = z
     weddingDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Select wedding date"),
     expiresAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Select expiry date"),
   })
-  .refine((d) => new Date(`${d.expiresAt}T23:59:59Z`) > new Date(`${d.weddingDate}T00:00:00Z`), {
-    message: "Expiry date must be after wedding date",
-    path: ["expiresAt"],
-  });
+  .refine(
+    (d) =>
+      new Date(`${d.expiresAt}T23:59:59Z`) >
+      new Date(`${d.weddingDate}T00:00:00Z`),
+    {
+      message: "Expiry date must be after wedding date",
+      path: ["expiresAt"],
+    }
+  );
 
 export const joinEventSchema = z.object({
   eventPin: z.string().trim().regex(/^\d{6}$/, "Enter the 6-digit Event PIN"),
@@ -60,17 +81,25 @@ export const joinEventSchema = z.object({
   age: z.coerce.number().int().min(18, "Must be 18+").max(99),
   profession: z.string().trim().min(2, "Enter your profession").max(100),
   side: z.enum(["BRIDE", "GROOM"]),
-  relationTag: z.string().trim().min(2, "Enter your connection to the couple").max(80),
+  relationTag: z
+    .string()
+    .trim()
+    .min(2, "Enter your connection to the couple")
+    .max(80),
   promptAnswer: z.string().trim().min(1, "Answer the prompt").max(220),
   instagramHandle: z
     .string()
     .trim()
     .transform((v) => v.replace(/^@/, ""))
     .refine((v) => v === "" || /^[A-Za-z0-9._]{1,30}$/.test(v), {
-      message: "Instagram handle may only contain letters, numbers, dots, and underscores",
+      message:
+        "Instagram handle may only contain letters, numbers, dots, and underscores",
     })
     .optional(),
-  photoDataUrl: z.string().max(1_500_000).optional(),
+  photoUrls: z
+    .array(z.string().min(1))
+    .min(1, "Please upload at least 1 photo")
+    .max(3, "Maximum 3 photos allowed"),
 });
 
 export const swipeGuestSchema = z.object({

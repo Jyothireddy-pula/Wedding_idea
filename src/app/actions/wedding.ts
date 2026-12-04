@@ -12,12 +12,19 @@ import {
   getModerationQueueFromStore,
   getStore,
   joinOrUpsertGuestInStore,
+  reportOrBlockUserInStore,
   sendMessageInStore,
   submitSwipeInStore,
   toggleInstagramShareInStore,
+  updateLiveOutfitInStore,
   updatePrivacyShieldInStore,
 } from "@/lib/db/store";
-import { DEMO_CREDENTIALS, DEMO_EVENT_ID, DEMO_GUEST_USER_ID, DEMO_ORG_ID } from "@/lib/seed";
+import {
+  DEMO_CREDENTIALS,
+  DEMO_EVENT_ID,
+  DEMO_GUEST_USER_ID,
+  DEMO_ORG_ID,
+} from "@/lib/seed";
 import {
   clearCurrentSession,
   getCurrentSession,
@@ -30,6 +37,7 @@ import type {
   EventParticipant,
   GuestUser,
   MatchWithProfile,
+  Organization,
   ParticipantStatus,
   PendingParticipantCard,
   WeddingEvent,
@@ -38,8 +46,10 @@ import {
   createEventSchema,
   joinEventWithPinSchema,
   phoneSchema,
+  reportOrBlockUserSchema,
   sendMessageSchema,
   submitSwipeSchema,
+  updateLiveOutfitSchema,
   updatePrivacyShieldSchema,
 } from "@/lib/validation/schemas";
 
@@ -74,7 +84,26 @@ export async function enterDemoGuestAction() {
     orgId: null,
     role: "guest",
   });
+  revalidatePath("/discover");
   return { ok: true as const, redirectTo: "/discover" };
+}
+
+export async function enterDemoPlannerAction() {
+  await setCurrentSession({
+    userId: "planner-demo-owner",
+    eventId: DEMO_EVENT_ID,
+    orgId: DEMO_ORG_ID,
+    role: "planner",
+  });
+  revalidatePath("/planner");
+  return { ok: true as const, redirectTo: "/planner" };
+}
+
+export async function switchDemoRoleAction(targetRole: "guest" | "planner") {
+  if (targetRole === "guest") {
+    return enterDemoGuestAction();
+  }
+  return enterDemoPlannerAction();
 }
 
 export async function joinEventWithPinAction(input: unknown) {
@@ -107,8 +136,7 @@ export async function joinEventWithPinAction(input: unknown) {
       ok: true as const,
       status: result.participant.status,
       eventId: result.event.id,
-      redirectTo:
-        result.participant.status === "APPROVED" ? "/discover" : "/discover",
+      redirectTo: "/discover",
     };
   } catch (err) {
     return {
@@ -170,6 +198,37 @@ export async function getGuestWorkspaceAction(): Promise<GuestWorkspacePayload> 
     candidates,
     matches,
   };
+}
+
+export async function updateLiveOutfitStatusAction(input: unknown) {
+  const session = await getCurrentSession();
+  if (!session || session.role !== "guest") {
+    return { ok: false as const, error: "Please sign in as a guest" };
+  }
+
+  const parsed = updateLiveOutfitSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      ok: false as const,
+      error: parsed.error.issues[0]?.message ?? "Invalid outfit status",
+    };
+  }
+
+  try {
+    const participant = updateLiveOutfitInStore({
+      eventId: parsed.data.eventId,
+      userId: session.userId,
+      liveOutfitStatus: parsed.data.liveOutfitStatus,
+      attendingFunctions: parsed.data.attendingFunctions,
+    });
+    revalidatePath("/discover");
+    return { ok: true as const, participant };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Could not update status",
+    };
+  }
 }
 
 export async function submitSwipeAction(input: unknown) {
@@ -286,14 +345,15 @@ export async function updatePrivacyShieldAction(input: unknown) {
     };
   }
   try {
-    const participant = updatePrivacyShieldInStore({
+    const res = updatePrivacyShieldInStore({
       eventId: parsed.data.eventId,
       userId: session.userId,
       hideFromRelatives: parsed.data.hideFromRelatives,
+      isIncognito: parsed.data.isIncognito,
       blockedPhones: parsed.data.blockedPhones,
     });
     revalidatePath("/discover");
-    return { ok: true as const, participant };
+    return { ok: true as const, ...res };
   } catch (err) {
     return {
       ok: false as const,
@@ -302,23 +362,43 @@ export async function updatePrivacyShieldAction(input: unknown) {
   }
 }
 
+export async function reportOrBlockUserAction(input: unknown) {
+  const session = await getCurrentSession();
+  if (!session || session.role !== "guest") {
+    return { ok: false as const, error: "Unauthorized" };
+  }
+  const parsed = reportOrBlockUserSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      ok: false as const,
+      error: parsed.error.issues[0]?.message ?? "Invalid report payload",
+    };
+  }
+  try {
+    const res = reportOrBlockUserInStore({
+      eventId: parsed.data.eventId,
+      reporterUserId: session.userId,
+      targetUserId: parsed.data.targetUserId,
+      actionType: parsed.data.actionType,
+      reason: parsed.data.reason,
+    });
+    revalidatePath("/discover");
+    return { ok: true as const, ...res };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Could not process safety action",
+    };
+  }
+}
+
 // ============================================================================
 // PLANNER / HOST ACTIONS
 // ============================================================================
 
-export async function enterDemoPlannerAction() {
-  await setCurrentSession({
-    userId: "planner-demo-owner",
-    eventId: DEMO_EVENT_ID,
-    orgId: DEMO_ORG_ID,
-    role: "planner",
-  });
-  return { ok: true as const, redirectTo: "/planner" };
-}
-
 export async function getPlannerDashboardAction(): Promise<{
   authenticated: boolean;
-  organizationName: string;
+  organization: Organization | null;
   events: WeddingEvent[];
   analyticsByEvent: Record<string, EventAnalytics>;
   queueByEvent: Record<string, PendingParticipantCard[]>;
@@ -327,7 +407,7 @@ export async function getPlannerDashboardAction(): Promise<{
   if (!session || session.role !== "planner") {
     return {
       authenticated: false,
-      organizationName: "Royal Udaipur Celebrations",
+      organization: null,
       events: [],
       analyticsByEvent: {},
       queueByEvent: {},
@@ -335,7 +415,9 @@ export async function getPlannerDashboardAction(): Promise<{
   }
 
   const store = getStore();
-  const org = store.organizations.find((o) => o.id === (session.orgId ?? DEMO_ORG_ID));
+  const org =
+    store.organizations.find((o) => o.id === (session.orgId ?? DEMO_ORG_ID)) ??
+    null;
   const events = store.events.filter((e) => e.org_id === (org?.id ?? DEMO_ORG_ID));
   const analyticsByEvent: Record<string, EventAnalytics> = {};
   const queueByEvent: Record<string, PendingParticipantCard[]> = {};
@@ -347,7 +429,7 @@ export async function getPlannerDashboardAction(): Promise<{
 
   return {
     authenticated: true,
-    organizationName: org?.name ?? "Wedding Agency",
+    organization: org,
     events,
     analyticsByEvent,
     queueByEvent,

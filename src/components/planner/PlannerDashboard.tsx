@@ -3,6 +3,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Check,
+  CreditCard,
   Download,
   HeartHandshake,
   Lock,
@@ -24,24 +25,26 @@ import {
   moderateParticipantAction,
   toggleEventApprovalModeAction,
 } from "@/app/actions/wedding";
+import { DemoSwitcher } from "@/components/shared/DemoSwitcher";
 import { Badge, Button, Card, Input } from "@/components/ui/primitives";
 import { APP_CONFIG } from "@/lib/config/app";
-import type { EventAnalytics, PendingParticipantCard, WeddingEvent } from "@/lib/types/domain";
+import {
+  PLAN_TIERS,
+  type EventAnalytics,
+  type Organization,
+  type PendingParticipantCard,
+  type PlanTier,
+  type WeddingEvent,
+} from "@/lib/types/domain";
 
-const SUB_EVENT_OPTIONS = [
-  "Mehendi",
-  "Haldi",
-  "Sangeet",
-  "Wedding",
-  "Reception",
-];
+const SUB_EVENT_OPTIONS = ["Mehendi", "Haldi", "Sangeet", "Pheras", "Reception"];
 
 export function PlannerDashboard({
   initialData,
 }: {
   initialData: {
     authenticated: boolean;
-    organizationName: string;
+    organization: Organization | null;
     events: WeddingEvent[];
     analyticsByEvent: Record<string, EventAnalytics>;
     queueByEvent: Record<string, PendingParticipantCard[]>;
@@ -53,14 +56,17 @@ export function PlannerDashboard({
     initialData.events[0]?.id ?? ""
   );
   const [showCreateForm, setShowCreateForm] = useState(false);
+  const [razorpayPromptOpen, setRazorpayPromptOpen] = useState(false);
   const [origin, setOrigin] = useState(APP_CONFIG.appUrl);
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
 
   // Create Event Form
-  const [coupleNames, setCoupleNames] = useState("Vikram & Diya's Jaipur Wedding");
+  const [coupleNames, setCoupleNames] = useState("Aarav & Kiara's Udaipur Wedding");
   const [venueName, setVenueName] = useState("Rambagh Palace");
   const [city, setCity] = useState("Jaipur");
+  const [planTier, setPlanTier] = useState<PlanTier>("GRAND");
+  const [geoFenceRadiusM, setGeoFenceRadiusM] = useState(400);
   const [venueLat, setVenueLat] = useState("26.8982");
   const [venueLng, setVenueLng] = useState("75.8082");
   const [startDateInput, setStartDateInput] = useState(() =>
@@ -71,7 +77,7 @@ export function PlannerDashboard({
   const [subEvents, setSubEvents] = useState<string[]>([
     "Mehendi",
     "Sangeet",
-    "Wedding",
+    "Pheras",
     "Reception",
   ]);
 
@@ -110,8 +116,8 @@ export function PlannerDashboard({
             {APP_CONFIG.appName} Planner Studio
           </h1>
           <p className="text-xs leading-relaxed text-stone-600">
-            Create private wedding rooms, print venue QR standees, manage host
-            approval queues, and view anonymized real-time engagement.
+            Create multi-function wedding spaces, print table tent QR cards,
+            manage host approval queues, and view anonymized real-time metrics.
           </p>
           <Button
             size="lg"
@@ -138,6 +144,11 @@ export function PlannerDashboard({
   const queue = activeEvent ? data.queueByEvent[activeEvent.id] ?? [] : [];
   const joinUrl = activeEvent ? `${origin}/join/${activeEvent.qr_slug}` : "";
 
+  const brideCount = analytics?.bride_side_count ?? 0;
+  const groomCount = analytics?.groom_side_count ?? 0;
+  const totalSideCount = Math.max(1, brideCount + groomCount);
+  const bridePct = Math.round((brideCount / totalSideCount) * 100);
+
   const handleDownloadQrSvg = () => {
     if (!qrContainerRef.current || !activeEvent) return;
     const svgEl = qrContainerRef.current.querySelector("svg");
@@ -154,29 +165,87 @@ export function PlannerDashboard({
     URL.revokeObjectURL(url);
   };
 
-  const handleDownloadQrPng = () => {
+  /**
+   * Renders a high-resolution 900x1200 wedding-themed Printable Table Tent-Card PNG
+   * ready for bar counters and welcome desks.
+   */
+  const handleDownloadTentCardPng = () => {
     if (!qrContainerRef.current || !activeEvent) return;
     const svgEl = qrContainerRef.current.querySelector("svg");
     if (!svgEl) return;
+
     const serializer = new XMLSerializer();
     const svgString = serializer.serializeToString(svgEl);
     const img = new Image();
     const svgUrl = URL.createObjectURL(
       new Blob([svgString], { type: "image/svg+xml;charset=utf-8" })
     );
+
     img.onload = () => {
       const canvas = document.createElement("canvas");
-      canvas.width = 720;
-      canvas.height = 720;
+      canvas.width = 900;
+      canvas.height = 1200;
       const ctx = canvas.getContext("2d");
       if (ctx) {
+        // Ivory background + Maroon & Gold border
         ctx.fillStyle = "#FAF8F5";
-        ctx.fillRect(0, 0, 720, 720);
-        ctx.drawImage(img, 40, 40, 640, 640);
+        ctx.fillRect(0, 0, 900, 1200);
+        ctx.strokeStyle = "#D4AF37";
+        ctx.lineWidth = 10;
+        ctx.strokeRect(36, 36, 828, 1128);
+        ctx.strokeStyle = "#7A1C24";
+        ctx.lineWidth = 4;
+        ctx.strokeRect(52, 52, 796, 1096);
+
+        // Header
+        ctx.fillStyle = "#7A1C24";
+        ctx.textAlign = "center";
+        ctx.font = "bold 24px Georgia, serif";
+        ctx.fillText(APP_CONFIG.appName.toUpperCase(), 450, 120);
+
+        ctx.fillStyle = "#1E1E1E";
+        ctx.font = "bold 42px Georgia, serif";
+        ctx.fillText(activeEvent.couple_names.slice(0, 34), 450, 190);
+
+        ctx.fillStyle = "#57534E";
+        ctx.font = "22px sans-serif";
+        ctx.fillText(`${activeEvent.venue_name}, ${activeEvent.city}`, 450, 232);
+
+        // Tagline
+        ctx.fillStyle = "#7A1C24";
+        ctx.font = "italic 24px Georgia, serif";
+        ctx.fillText(
+          "Single? Scan to find your wedding plus-one before the Vidaai",
+          450,
+          292
+        );
+
+        // QR Code
+        ctx.fillStyle = "#FFFFFF";
+        ctx.fillRect(210, 340, 480, 480);
+        ctx.strokeStyle = "#D4AF37";
+        ctx.lineWidth = 4;
+        ctx.strokeRect(210, 340, 480, 480);
+        ctx.drawImage(img, 240, 370, 420, 420);
+
+        // PIN Box
+        ctx.fillStyle = "#FBF4DE";
+        ctx.fillRect(200, 870, 500, 130);
+        ctx.fillStyle = "#57534E";
+        ctx.font = "bold 18px sans-serif";
+        ctx.fillText("6-DIGIT VENUE PIN", 450, 912);
+        ctx.fillStyle = "#7A1C24";
+        ctx.font = "bold 48px monospace";
+        ctx.fillText(activeEvent.event_pin.split("").join(" "), 450, 968);
+
+        ctx.fillStyle = "#57534E";
+        ctx.font = "18px sans-serif";
+        ctx.fillText(joinUrl, 450, 1060);
+
         const pngUrl = canvas.toDataURL("image/png");
         const link = document.createElement("a");
         link.href = pngUrl;
-        link.download = `${activeEvent.qr_slug}-qr.png`;
+        link.download = `${activeEvent.qr_slug}-table-tent-card.png`;
         link.click();
       }
       URL.revokeObjectURL(svgUrl);
@@ -184,30 +253,40 @@ export function PlannerDashboard({
     img.src = svgUrl;
   };
 
-  const handleCreateEvent = (e: React.FormEvent) => {
-    e.preventDefault();
+  const finalizeCreateEvent = (paymentId?: string) => {
     setError(null);
     startTransition(async () => {
       const res = await createEventAction({
         coupleNames,
         venueName,
         city,
+        planTier,
+        geoFenceRadiusM,
         venueLat: venueLat ? Number(venueLat) : null,
         venueLng: venueLng ? Number(venueLng) : null,
         subEvents,
         startDate: new Date(`${startDateInput}T10:00:00Z`).toISOString(),
         expiresInDays,
         requireApproval,
+        mockRazorpayPaymentId: paymentId,
       });
       if (!res.ok) {
         setError(res.error);
         return;
       }
+      setRazorpayPromptOpen(false);
       setSelectedEventId(res.event.id);
       setShowCreateForm(false);
       await refresh();
     });
   };
+
+  const handleCreateSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setRazorpayPromptOpen(true);
+  };
+
+  const selectedTierSpec = PLAN_TIERS[planTier];
 
   return (
     <main className="mx-auto min-h-screen max-w-2xl px-4 py-6">
@@ -215,13 +294,19 @@ export function PlannerDashboard({
       <header className="no-print mb-5 flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="text-[11px] font-bold uppercase tracking-widest text-maroon">
-            {data.organizationName}
+            {data.organization?.name ?? "Royal Udaipur Celebrations"}
           </p>
-          <h1 className="font-serif text-2xl font-bold text-charcoal">
-            Planner Admin Dashboard
-          </h1>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="font-serif text-2xl font-bold text-charcoal">
+              Planner Studio
+            </h1>
+            <Badge variant="gold">
+              {data.organization?.event_credits ?? 0} Credits
+            </Badge>
+          </div>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <DemoSwitcher currentRole="planner" />
           <Button
             type="button"
             variant="secondary"
@@ -231,11 +316,6 @@ export function PlannerDashboard({
             <Plus className="h-4 w-4" />
             New Wedding
           </Button>
-          <Link href="/">
-            <Button type="button" variant="outline" size="sm">
-              Guest Entry
-            </Button>
-          </Link>
         </div>
       </header>
 
@@ -264,7 +344,7 @@ export function PlannerDashboard({
         <Card className="no-print mb-6 space-y-4 border-maroon/30 p-5">
           <div className="flex items-center justify-between">
             <h2 className="font-serif text-lg font-bold text-maroon-dark">
-              Create Wedding Space
+              Create Multi-Function Wedding Workspace
             </h2>
             <button
               type="button"
@@ -281,7 +361,40 @@ export function PlannerDashboard({
             </p>
           )}
 
-          <form onSubmit={handleCreateEvent} className="space-y-3">
+          <form onSubmit={handleCreateSubmit} className="space-y-3.5">
+            {/* B2B Plan Tier Selector */}
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-stone-600">
+                Select Wedding Plan Tier
+              </label>
+              <div className="grid grid-cols-3 gap-2">
+                {(["INTIMATE", "GRAND", "ROYAL"] as const).map((tierKey) => {
+                  const spec = PLAN_TIERS[tierKey];
+                  const active = planTier === tierKey;
+                  return (
+                    <button
+                      key={tierKey}
+                      type="button"
+                      onClick={() => setPlanTier(tierKey)}
+                      className={`rounded-2xl border p-2.5 text-left transition ${
+                        active
+                          ? "border-maroon bg-maroon/10 text-maroon-dark"
+                          : "border-stone-200 bg-white"
+                      }`}
+                    >
+                      <p className="text-xs font-bold">{spec.label}</p>
+                      <p className="text-[10px] text-stone-600">
+                        {spec.guestCapLabel}
+                      </p>
+                      <p className="mt-1 font-mono text-xs font-bold text-maroon">
+                        ₹{spec.priceInr.toLocaleString("en-IN")}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             <div>
               <label className="mb-1 block text-xs font-semibold text-stone-600">
                 Couple Names
@@ -330,20 +443,25 @@ export function PlannerDashboard({
               </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-stone-600">
+                  Geo-Fence (m)
+                </label>
+                <Input
+                  type="number"
+                  min={50}
+                  max={10000}
+                  value={geoFenceRadiusM}
+                  onChange={(e) =>
+                    setGeoFenceRadiusM(Math.max(50, Number(e.target.value) || 300))
+                  }
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-stone-600">
                   Venue Lat
                 </label>
                 <Input
                   value={venueLat}
                   onChange={(e) => setVenueLat(e.target.value)}
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-stone-600">
-                  Venue Lng
-                </label>
-                <Input
-                  value={venueLng}
-                  onChange={(e) => setVenueLng(e.target.value)}
                 />
               </div>
               <div>
@@ -362,9 +480,11 @@ export function PlannerDashboard({
               </div>
             </div>
 
+            <input type="hidden" value={venueLng} readOnly />
+
             <div>
               <label className="mb-1.5 block text-xs font-semibold text-stone-600">
-                Wedding Functions Included
+                Sub-Events Included
               </label>
               <div className="flex flex-wrap gap-2">
                 {SUB_EVENT_OPTIONS.map((item) => {
@@ -376,7 +496,9 @@ export function PlannerDashboard({
                       onClick={() =>
                         setSubEvents((prev) =>
                           active
-                            ? prev.filter((x) => x !== item)
+                            ? prev.length > 1
+                              ? prev.filter((x) => x !== item)
+                              : prev
                             : [...prev, item]
                         )
                       }
@@ -404,19 +526,57 @@ export function PlannerDashboard({
             </label>
 
             <Button type="submit" size="lg" className="w-full" disabled={isPending}>
-              {isPending ? "Generating QR & PIN..." : "Create Wedding Workspace"}
+              <CreditCard className="h-4 w-4" />
+              Continue to Razorpay Checkout ({selectedTierSpec.label})
             </Button>
           </form>
+
+          {razorpayPromptOpen && (
+            <div className="rounded-2xl border-2 border-gold bg-ivory p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <Badge variant="gold">Razorpay Test Checkout</Badge>
+                <span className="font-mono text-sm font-bold text-maroon">
+                  ₹{selectedTierSpec.priceInr.toLocaleString("en-IN")}
+                </span>
+              </div>
+              <p className="text-xs text-stone-600">
+                Plan: <span className="font-semibold">{selectedTierSpec.label}</span>{" "}
+                ({selectedTierSpec.guestCapLabel}) &middot; Auto-expires{" "}
+                {expiresInDays} days post-wedding.
+              </p>
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  variant="gold"
+                  className="flex-1"
+                  disabled={isPending}
+                  onClick={() =>
+                    finalizeCreateEvent(`pay_test_${Date.now()}`)
+                  }
+                >
+                  {isPending ? "Activating..." : "Complete Mock Razorpay Payment"}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={isPending}
+                  onClick={() => finalizeCreateEvent()}
+                >
+                  Use 1 Agency Credit
+                </Button>
+              </div>
+            </div>
+          )}
         </Card>
       )}
 
       {activeEvent && (
         <div className="space-y-5">
-          {/* Anonymized Real-Time Analytics */}
+          {/* Privacy-First Anonymized Analytics */}
           <section className="no-print space-y-2.5">
             <div className="flex items-center justify-between">
               <h2 className="font-serif text-base font-bold text-charcoal">
-                Real-Time Anonymized Analytics
+                Privacy-First Analytics
               </h2>
               <Badge variant="neutral">
                 <Lock className="h-3 w-3" /> Zero Private Chat Access
@@ -426,7 +586,7 @@ export function PlannerDashboard({
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <Card className="p-3.5">
                 <p className="text-[11px] font-semibold uppercase text-stone-500">
-                  Guests Joined
+                  Checked-In
                 </p>
                 <p className="mt-1 font-serif text-2xl font-bold text-maroon">
                   {analytics?.total_guests_joined ?? 0}
@@ -457,19 +617,53 @@ export function PlannerDashboard({
                 </p>
               </Card>
             </div>
+
+            {/* Bride vs Groom Ratio Bar */}
+            <Card className="p-3.5">
+              <div className="mb-1.5 flex items-center justify-between text-xs font-semibold">
+                <span className="text-maroon">
+                  Ladkiwale (Bride): {brideCount} ({bridePct}%)
+                </span>
+                <span className="text-charcoal">
+                  Ladkewale (Groom): {groomCount} ({100 - bridePct}%)
+                </span>
+              </div>
+              <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-stone-200">
+                <div
+                  style={{ width: `${bridePct}%` }}
+                  className="bg-maroon transition-all"
+                />
+                <div
+                  style={{ width: `${100 - bridePct}%` }}
+                  className="bg-gold transition-all"
+                />
+              </div>
+            </Card>
           </section>
 
-          {/* Printable Venue QR Code Card */}
+          {/* Printable Table Tent-Card QR Poster */}
           <Card className="overflow-hidden border-2 border-gold bg-white p-6 text-center">
             <div className="mx-auto max-w-sm space-y-3">
-              <Badge variant="gold" className="mx-auto">
-                <Sparkles className="h-3 w-3" /> Venue Welcome Standee
-              </Badge>
+              <div className="flex items-center justify-center gap-2">
+                <Badge variant="gold">
+                  <Sparkles className="h-3 w-3" /> Table Tent-Card Poster
+                </Badge>
+                <Badge variant="neutral">
+                  {PLAN_TIERS[activeEvent.plan_tier].label}
+                </Badge>
+              </div>
               <h2 className="font-serif text-2xl font-bold text-maroon-dark">
                 {activeEvent.couple_names}
               </h2>
+              <p className="text-xs italic text-maroon">
+                &ldquo;Single? Scan to find your wedding plus-one before the
+                Vidaai&rdquo;
+              </p>
               <p className="text-xs text-stone-600">
                 {activeEvent.venue_name}, {activeEvent.city}
+                {activeEvent.geo_fence_radius_m
+                  ? ` · ${activeEvent.geo_fence_radius_m}m venue radius`
+                  : ""}
               </p>
 
               <div className="flex flex-wrap justify-center gap-1.5">
@@ -513,10 +707,10 @@ export function PlannerDashboard({
                   type="button"
                   variant="secondary"
                   size="sm"
-                  onClick={handleDownloadQrPng}
+                  onClick={handleDownloadTentCardPng}
                 >
                   <Download className="h-4 w-4" />
-                  Download PNG
+                  Download Table Tent PNG
                 </Button>
                 <Button
                   type="button"
@@ -539,7 +733,7 @@ export function PlannerDashboard({
                 <Link href={`/join/${activeEvent.qr_slug}`}>
                   <Button type="button" size="sm">
                     <QrCode className="h-4 w-4" />
-                    Test Guest Check-In
+                    Guest Check-In
                   </Button>
                 </Link>
               </div>
@@ -556,8 +750,8 @@ export function PlannerDashboard({
                     Host Approval Mode
                   </h3>
                   <p className="text-xs text-stone-500">
-                    When enabled, new guests wait in queue until you approve
-                    them.
+                    Hold unverified guests in a moderation queue before they
+                    enter Discover.
                   </p>
                 </div>
               </div>

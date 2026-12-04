@@ -1,7 +1,7 @@
 "use client";
 
 import { AnimatePresence, motion } from "framer-motion";
-import { Heart, MessageCircle, Sparkles, X } from "lucide-react";
+import { Heart, MessageCircle, Shirt, Sparkles, X } from "lucide-react";
 import { Badge, Button } from "@/components/ui/primitives";
 import { useWeddingStore } from "@/lib/state/useWeddingStore";
 
@@ -82,16 +82,20 @@ export function MatchCelebrationModal() {
               It&apos;s a Wedding Match!
             </h2>
             <p className="mt-1 text-xs text-stone-600">
-              You and <span className="font-semibold">{celebrationMatch.partner.full_name}</span> both liked each other.
+              You and{" "}
+              <span className="font-semibold">
+                {celebrationMatch.partner.full_name}
+              </span>{" "}
+              both liked each other.
             </p>
 
-            <div className="my-5 flex flex-col items-center">
+            <div className="my-4 flex flex-col items-center space-y-2.5">
               <img
                 src={celebrationMatch.partner.avatar_url}
                 alt={celebrationMatch.partner.full_name}
                 className="h-28 w-24 rounded-2xl border-2 border-gold object-cover shadow-md"
               />
-              <div className="mt-3 rounded-2xl border border-gold/40 bg-white px-3.5 py-2 text-xs">
+              <div className="w-full rounded-2xl border border-gold/40 bg-white px-3.5 py-2 text-xs">
                 <p className="font-semibold text-maroon">
                   {celebrationMatch.partner.side === "BRIDE"
                     ? "Team Bride (Ladkiwale)"
@@ -102,6 +106,12 @@ export function MatchCelebrationModal() {
                   {celebrationMatch.partner.city}
                 </p>
               </div>
+              {celebrationMatch.partner.live_outfit_status && (
+                <div className="flex w-full items-center justify-center gap-1.5 rounded-2xl bg-gold-light/70 px-3 py-2 text-[11px] font-medium text-maroon-dark">
+                  <Shirt className="h-3.5 w-3.5 shrink-0 text-maroon" />
+                  <span>{celebrationMatch.partner.live_outfit_status}</span>
+                </div>
+              )}
             </div>
 
             <div className="space-y-2">

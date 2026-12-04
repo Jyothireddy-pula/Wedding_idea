@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { createFestiveAvatarDataUrl } from "@/lib/avatars";
-import { getPhoneLast4, hashPhoneE164, normalizePhoneE164 } from "@/lib/security/phone";
+import { getPhoneLast4, normalizePhoneE164 } from "@/lib/security/phone";
 import { createSeedDataset, DEMO_ORG_ID, type SeedDataset } from "@/lib/seed";
 import type {
   ChatMessage,
@@ -11,14 +11,10 @@ import type {
   MatchRecord,
   MatchWithProfile,
   PendingParticipantCard,
+  PlanTier,
   SwipeDirection,
   WeddingEvent,
 } from "@/lib/types/domain";
-
-const PROTOTYPE_PEPPER =
-  process.env.PHONE_HASH_PEPPER && process.env.PHONE_HASH_PEPPER.length >= 16
-    ? process.env.PHONE_HASH_PEPPER
-    : "shaadispark-prototype-phone-pepper-v1";
 
 declare global {
   // eslint-disable-next-line no-var
@@ -58,19 +54,20 @@ export function findEventById(eventId: string): WeddingEvent | null {
   return store.events.find((e) => e.id === eventId) ?? null;
 }
 
+export function isPhoneBlockedBetween(userA: GuestUser, userB: GuestUser): boolean {
+  return (
+    userA.blocked_phones.includes(userB.phone) ||
+    userB.blocked_phones.includes(userA.phone)
+  );
+}
+
 export function isRelativeHidden(
   viewerParticipant: EventParticipant,
   viewerUser: GuestUser,
   targetParticipant: EventParticipant,
   targetUser: GuestUser
 ): boolean {
-  const viewerPhoneHash = hashPhoneE164(viewerUser.phone, PROTOTYPE_PEPPER);
-  const targetPhoneHash = hashPhoneE164(targetUser.phone, PROTOTYPE_PEPPER);
-
-  if (
-    viewerParticipant.blocked_phone_hashes.includes(targetPhoneHash) ||
-    targetParticipant.blocked_phone_hashes.includes(viewerPhoneHash)
-  ) {
+  if (isPhoneBlockedBetween(viewerUser, targetUser)) {
     return true;
   }
 
@@ -107,9 +104,13 @@ export function joinOrUpsertGuestInStore(input: {
   profession: string;
   side: "BRIDE" | "GROOM";
   relationTag: string;
+  attendingFunctions: string[];
+  liveOutfitStatus: string;
+  isIncognito: boolean;
   icebreakerPrompt: string;
   icebreakerAnswer: string;
   instagramHandle?: string;
+  linkedinUrl?: string;
   avatarDataUrl?: string;
 }): { event: WeddingEvent; user: GuestUser; participant: EventParticipant } {
   const store = getStore();
@@ -156,8 +157,10 @@ export function joinOrUpsertGuestInStore(input: {
       city: input.city,
       profession: input.profession,
       instagram_handle: input.instagramHandle || null,
+      linkedin_url: input.linkedinUrl || null,
       avatar_url: avatarUrl,
       is_verified: true,
+      blocked_phones: [],
       created_at: new Date().toISOString(),
     };
     store.users.push(user);
@@ -168,6 +171,7 @@ export function joinOrUpsertGuestInStore(input: {
     user.city = input.city;
     user.profession = input.profession;
     user.instagram_handle = input.instagramHandle || null;
+    user.linkedin_url = input.linkedinUrl || null;
     user.avatar_url = avatarUrl;
     user.is_verified = true;
   }
@@ -184,25 +188,48 @@ export function joinOrUpsertGuestInStore(input: {
       user_id: user.id,
       side: input.side,
       relation_tag: input.relationTag,
+      attending_functions: input.attendingFunctions,
+      live_outfit_status: input.liveOutfitStatus,
       icebreaker_prompt: input.icebreakerPrompt,
       icebreaker_answer: input.icebreakerAnswer,
+      is_incognito: input.isIncognito,
       status: targetStatus,
       hide_from_relatives: false,
-      blocked_phone_hashes: [],
       joined_at: new Date().toISOString(),
     };
     store.participants.push(participant);
   } else {
     participant.side = input.side;
     participant.relation_tag = input.relationTag;
+    participant.attending_functions = input.attendingFunctions;
+    participant.live_outfit_status = input.liveOutfitStatus;
     participant.icebreaker_prompt = input.icebreakerPrompt;
     participant.icebreaker_answer = input.icebreakerAnswer;
+    participant.is_incognito = input.isIncognito;
     if (participant.status !== "HIDDEN") {
       participant.status = event.require_approval ? "PENDING" : "APPROVED";
     }
   }
 
   return { event, user, participant };
+}
+
+export function updateLiveOutfitInStore(input: {
+  eventId: string;
+  userId: string;
+  liveOutfitStatus: string;
+  attendingFunctions?: string[];
+}): EventParticipant {
+  const store = getStore();
+  const participant = store.participants.find(
+    (p) => p.event_id === input.eventId && p.user_id === input.userId
+  );
+  if (!participant) throw new Error("Participant not found");
+  participant.live_outfit_status = input.liveOutfitStatus;
+  if (input.attendingFunctions) {
+    participant.attending_functions = input.attendingFunctions;
+  }
+  return participant;
 }
 
 export function getDiscoveryFeedForUser(
@@ -256,13 +283,12 @@ export function getDiscoveryFeedForUser(
       continue;
     }
 
-    // Optional compliment sent by target (revealed on card without leaking a full who-liked-you list)
     const incomingCompliment = store.swipes.find(
       (s) =>
         s.event_id === eventId &&
         s.swiper_id === targetUser.id &&
         s.swiped_id === viewerUserId &&
-        s.direction === "LIKE" &&
+        (s.direction === "LIKE" || s.direction === "COMPLIMENT") &&
         Boolean(s.compliment_text)
     );
 
@@ -277,8 +303,11 @@ export function getDiscoveryFeedForUser(
       is_verified: targetUser.is_verified,
       side: targetParticipant.side,
       relation_tag: targetParticipant.relation_tag,
+      attending_functions: targetParticipant.attending_functions,
+      live_outfit_status: targetParticipant.live_outfit_status,
       icebreaker_prompt: targetParticipant.icebreaker_prompt,
       icebreaker_answer: targetParticipant.icebreaker_answer,
+      is_incognito: targetParticipant.is_incognito,
       compliment_received: incomingCompliment?.compliment_text ?? null,
     });
   }
@@ -296,6 +325,12 @@ export function submitSwipeInStore(input: {
   const store = getStore();
   if (input.swiperUserId === input.swipedUserId) {
     throw new Error("Cannot swipe yourself");
+  }
+
+  const swiperUser = store.users.find((u) => u.id === input.swiperUserId);
+  const swipedUser = store.users.find((u) => u.id === input.swipedUserId);
+  if (!swiperUser || !swipedUser || isPhoneBlockedBetween(swiperUser, swipedUser)) {
+    throw new Error("Participant is unavailable");
   }
 
   const swiperPart = store.participants.find(
@@ -338,7 +373,7 @@ export function submitSwipeInStore(input: {
     });
   }
 
-  if (input.direction !== "LIKE") {
+  if (input.direction === "PASS") {
     return { matched: false, match: null };
   }
 
@@ -347,7 +382,7 @@ export function submitSwipeInStore(input: {
       s.event_id === input.eventId &&
       s.swiper_id === input.swipedUserId &&
       s.swiped_id === input.swiperUserId &&
-      s.direction === "LIKE"
+      (s.direction === "LIKE" || s.direction === "COMPLIMENT")
   );
 
   if (!reciprocal) {
@@ -393,11 +428,13 @@ export function hydrateMatchForUser(
   if (!isA && !isB) return null;
 
   const partnerId = isA ? match.user_b_id : match.user_a_id;
+  const viewerUser = store.users.find((u) => u.id === viewerUserId);
   const partnerUser = store.users.find((u) => u.id === partnerId);
   const partnerPart = store.participants.find(
     (p) => p.event_id === match.event_id && p.user_id === partnerId
   );
-  if (!partnerUser || !partnerPart) return null;
+  if (!viewerUser || !partnerUser || !partnerPart) return null;
+  if (isPhoneBlockedBetween(viewerUser, partnerUser)) return null;
 
   const myShared = isA ? match.instagram_shared_a : match.instagram_shared_b;
   const partnerShared = isA
@@ -421,9 +458,12 @@ export function hydrateMatchForUser(
       avatar_url: partnerUser.avatar_url,
       side: partnerPart.side,
       relation_tag: partnerPart.relation_tag,
+      attending_functions: partnerPart.attending_functions,
+      live_outfit_status: partnerPart.live_outfit_status,
       icebreaker_prompt: partnerPart.icebreaker_prompt,
       icebreaker_answer: partnerPart.icebreaker_answer,
       instagram_handle: partnerShared ? partnerUser.instagram_handle : null,
+      linkedin_url: partnerShared ? partnerUser.linkedin_url : null,
     },
     my_instagram_shared: myShared,
     partner_instagram_shared: partnerShared,
@@ -459,6 +499,12 @@ export function getMessagesForMatch(
   ) {
     throw new Error("Forbidden");
   }
+  const userA = store.users.find((u) => u.id === match.user_a_id);
+  const userB = store.users.find((u) => u.id === match.user_b_id);
+  if (userA && userB && isPhoneBlockedBetween(userA, userB)) {
+    throw new Error("Conversation unavailable");
+  }
+
   return store.messages
     .filter((m) => m.match_id === matchId)
     .sort((a, b) => a.created_at.localeCompare(b.created_at));
@@ -477,6 +523,12 @@ export function sendMessageInStore(
   ) {
     throw new Error("You are not a participant of this match");
   }
+  const userA = store.users.find((u) => u.id === match.user_a_id);
+  const userB = store.users.find((u) => u.id === match.user_b_id);
+  if (userA && userB && isPhoneBlockedBetween(userA, userB)) {
+    throw new Error("Conversation unavailable");
+  }
+
   const msg: ChatMessage = {
     id: randomUUID(),
     match_id: matchId,
@@ -512,19 +564,83 @@ export function updatePrivacyShieldInStore(input: {
   eventId: string;
   userId: string;
   hideFromRelatives: boolean;
+  isIncognito: boolean;
   blockedPhones: string[];
-}): EventParticipant {
+}): { participant: EventParticipant; blockedCount: number } {
   const store = getStore();
   const participant = store.participants.find(
     (p) => p.event_id === input.eventId && p.user_id === input.userId
   );
-  if (!participant) throw new Error("Participant not found");
+  const user = store.users.find((u) => u.id === input.userId);
+  if (!participant || !user) throw new Error("Participant not found");
 
   participant.hide_from_relatives = input.hideFromRelatives;
-  participant.blocked_phone_hashes = input.blockedPhones.map((p) =>
-    hashPhoneE164(p, PROTOTYPE_PEPPER)
+  participant.is_incognito = input.isIncognito;
+  const normalizedBlocked = Array.from(
+    new Set(input.blockedPhones.map((p) => normalizePhoneE164(p)))
   );
-  return participant;
+  user.blocked_phones = normalizedBlocked;
+
+  return { participant, blockedCount: normalizedBlocked.length };
+}
+
+export function reportOrBlockUserInStore(input: {
+  eventId: string;
+  reporterUserId: string;
+  targetUserId: string;
+  actionType: "BLOCK" | "REPORT_AND_BLOCK";
+  reason: string;
+}): { blocked: boolean; autoHidden: boolean } {
+  const store = getStore();
+  if (input.reporterUserId === input.targetUserId) {
+    throw new Error("Cannot report yourself");
+  }
+
+  const reporter = store.users.find((u) => u.id === input.reporterUserId);
+  const target = store.users.find((u) => u.id === input.targetUserId);
+  if (!reporter || !target) throw new Error("User not found");
+
+  if (!reporter.blocked_phones.includes(target.phone)) {
+    reporter.blocked_phones.push(target.phone);
+  }
+
+  let autoHidden = false;
+  if (input.actionType === "REPORT_AND_BLOCK") {
+    const existing = store.reports.find(
+      (r) =>
+        r.event_id === input.eventId &&
+        r.reporter_id === input.reporterUserId &&
+        r.reported_user_id === input.targetUserId
+    );
+    if (!existing) {
+      store.reports.push({
+        id: randomUUID(),
+        event_id: input.eventId,
+        reporter_id: input.reporterUserId,
+        reported_user_id: input.targetUserId,
+        reason: input.reason,
+        created_at: new Date().toISOString(),
+      });
+    }
+
+    const reportCount = store.reports.filter(
+      (r) =>
+        r.event_id === input.eventId &&
+        r.reported_user_id === input.targetUserId
+    ).length;
+
+    if (reportCount >= 2) {
+      const targetPart = store.participants.find(
+        (p) => p.event_id === input.eventId && p.user_id === input.targetUserId
+      );
+      if (targetPart) {
+        targetPart.status = "HIDDEN";
+        autoHidden = true;
+      }
+    }
+  }
+
+  return { blocked: true, autoHidden };
 }
 
 export function createEventInStore(input: {
@@ -532,6 +648,8 @@ export function createEventInStore(input: {
   coupleNames: string;
   venueName: string;
   city: string;
+  planTier?: PlanTier;
+  geoFenceRadiusM?: number | null;
   venueLat?: number | null;
   venueLng?: number | null;
   subEvents: string[];
@@ -540,6 +658,13 @@ export function createEventInStore(input: {
   requireApproval: boolean;
 }): WeddingEvent {
   const store = getStore();
+  const org = store.organizations.find(
+    (o) => o.id === (input.orgId ?? DEMO_ORG_ID)
+  );
+  if (org && org.event_credits > 0) {
+    org.event_credits -= 1;
+  }
+
   const baseSlug = input.coupleNames
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
@@ -557,13 +682,15 @@ export function createEventInStore(input: {
     id: randomUUID(),
     org_id: input.orgId ?? DEMO_ORG_ID,
     couple_names: input.coupleNames,
+    sub_events: input.subEvents,
     event_pin,
     qr_slug,
     venue_name: input.venueName,
     city: input.city,
+    plan_tier: input.planTier ?? "GRAND",
+    geo_fence_radius_m: input.geoFenceRadiusM ?? null,
     venue_lat: input.venueLat ?? null,
     venue_lng: input.venueLng ?? null,
-    sub_events: input.subEvents,
     start_date: start.toISOString(),
     expires_at: expiresAt,
     require_approval: input.requireApproval,

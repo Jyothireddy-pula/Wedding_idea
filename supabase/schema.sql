@@ -9,7 +9,7 @@ CREATE EXTENSION IF NOT EXISTS pgcrypto;
 -- ENUMS
 -- ----------------------------------------------------------------------------
 DO $$ BEGIN
-  CREATE TYPE subscription_tier_t AS ENUM ('BASIC', 'PREMIUM', 'ENTERPRISE');
+  CREATE TYPE plan_tier_t AS ENUM ('INTIMATE', 'GRAND', 'ROYAL');
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
 DO $$ BEGIN
@@ -21,7 +21,7 @@ DO $$ BEGIN
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
 DO $$ BEGIN
-  CREATE TYPE swipe_direction_t AS ENUM ('LIKE', 'PASS');
+  CREATE TYPE swipe_direction_t AS ENUM ('LIKE', 'PASS', 'COMPLIMENT');
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
 DO $$ BEGIN
@@ -29,34 +29,36 @@ DO $$ BEGIN
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
 -- ----------------------------------------------------------------------------
--- 1. ORGANIZATIONS (Wedding planners / agencies)
+-- 1. ORGANIZATIONS (Wedding planners / agencies, tiers & credits)
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS organizations (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   owner_user_id UUID REFERENCES auth.users(id) ON DELETE SET NULL,
   name TEXT NOT NULL CHECK (char_length(trim(name)) BETWEEN 2 AND 120),
-  contact_email TEXT,
-  subscription_tier subscription_tier_t NOT NULL DEFAULT 'BASIC',
-  credits INTEGER NOT NULL DEFAULT 3 CHECK (credits >= 0),
+  contact_email TEXT NOT NULL,
+  plan_tier plan_tier_t NOT NULL DEFAULT 'INTIMATE',
+  event_credits INTEGER NOT NULL DEFAULT 3 CHECK (event_credits >= 0),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS idx_organizations_owner ON organizations (owner_user_id);
 
 -- ----------------------------------------------------------------------------
--- 2. EVENTS (Wedding spaces with PIN, QR slug, geo-coords & auto-expiry)
+-- 2. EVENTS (Multi-function wedding spaces, PIN, QR slug & geo-fence)
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS events (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
   couple_names TEXT NOT NULL CHECK (char_length(trim(couple_names)) BETWEEN 3 AND 140),
+  sub_events JSONB NOT NULL DEFAULT '["Mehendi", "Sangeet", "Pheras", "Reception"]'::JSONB,
   event_pin CHAR(6) NOT NULL CHECK (event_pin ~ '^\d{6}$'),
   qr_slug TEXT NOT NULL UNIQUE CHECK (qr_slug ~ '^[a-z0-9-]{4,80}$'),
   venue_name TEXT NOT NULL DEFAULT 'Wedding Venue',
   city TEXT NOT NULL DEFAULT 'Udaipur',
+  plan_tier plan_tier_t NOT NULL DEFAULT 'GRAND',
+  geo_fence_radius_m INTEGER CHECK (geo_fence_radius_m IS NULL OR geo_fence_radius_m BETWEEN 50 AND 10000),
   venue_lat DOUBLE PRECISION,
   venue_lng DOUBLE PRECISION,
-  sub_events JSONB NOT NULL DEFAULT '["Mehendi", "Sangeet", "Wedding", "Reception"]'::JSONB,
   start_date TIMESTAMPTZ NOT NULL,
   expires_at TIMESTAMPTZ NOT NULL,
   require_approval BOOLEAN NOT NULL DEFAULT FALSE,
@@ -69,7 +71,7 @@ CREATE INDEX IF NOT EXISTS idx_events_org_id ON events (org_id);
 CREATE INDEX IF NOT EXISTS idx_events_slug_active ON events (qr_slug, is_active);
 
 -- ----------------------------------------------------------------------------
--- 3. USERS (Verified guest profiles)
+-- 3. USERS (Verified guest profiles + contact blocklist)
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS users (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -82,15 +84,20 @@ CREATE TABLE IF NOT EXISTS users (
   instagram_handle TEXT CHECK (
     instagram_handle IS NULL OR instagram_handle ~ '^[A-Za-z0-9._]{1,30}$'
   ),
+  linkedin_url TEXT CHECK (
+    linkedin_url IS NULL OR char_length(linkedin_url) <= 200
+  ),
   avatar_url TEXT NOT NULL,
   is_verified BOOLEAN NOT NULL DEFAULT FALSE,
+  blocked_phones TEXT[] NOT NULL DEFAULT '{}',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS idx_users_phone ON users (phone);
+CREATE INDEX IF NOT EXISTS idx_users_blocked_phones ON users USING GIN (blocked_phones);
 
 -- ----------------------------------------------------------------------------
--- 4. EVENT_PARTICIPANTS (Event-scoped affiliation, prompts, privacy shield)
+-- 4. EVENT_PARTICIPANTS (Functions attending, live outfit, incognito shield)
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS event_participants (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -98,20 +105,22 @@ CREATE TABLE IF NOT EXISTS event_participants (
   user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   side wedding_side_t NOT NULL,
   relation_tag TEXT NOT NULL CHECK (char_length(trim(relation_tag)) BETWEEN 2 AND 80),
+  attending_functions TEXT[] NOT NULL DEFAULT '{"Sangeet","Pheras","Reception"}',
+  live_outfit_status TEXT NOT NULL DEFAULT '' CHECK (char_length(live_outfit_status) <= 160),
   icebreaker_prompt TEXT NOT NULL CHECK (char_length(trim(icebreaker_prompt)) BETWEEN 3 AND 160),
   icebreaker_answer TEXT NOT NULL CHECK (char_length(trim(icebreaker_answer)) BETWEEN 1 AND 240),
+  is_incognito BOOLEAN NOT NULL DEFAULT FALSE,
   status participant_status_t NOT NULL DEFAULT 'APPROVED',
-  hide_from_relatives BOOLEAN NOT NULL DEFAULT FALSE,
-  blocked_phone_hashes TEXT[] NOT NULL DEFAULT '{}',
   joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (event_id, user_id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_participants_event_status ON event_participants (event_id, status, side);
 CREATE INDEX IF NOT EXISTS idx_participants_user ON event_participants (user_id);
+CREATE INDEX IF NOT EXISTS idx_participants_functions ON event_participants USING GIN (attending_functions);
 
 -- ----------------------------------------------------------------------------
--- 5. SWIPES (Private like/pass + optional Wedding Compliment)
+-- 5. SWIPES (LIKE / PASS / COMPLIMENT)
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS swipes (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -157,6 +166,22 @@ CREATE TABLE IF NOT EXISTS messages (
 
 CREATE INDEX IF NOT EXISTS idx_messages_match_time ON messages (match_id, created_at ASC);
 
+-- ----------------------------------------------------------------------------
+-- 8. REPORTS (Safety reports & automatic moderation hiding)
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS reports (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  event_id UUID NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+  reporter_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  reported_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  reason TEXT NOT NULL CHECK (char_length(trim(reason)) BETWEEN 3 AND 400),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT chk_reports_no_self CHECK (reporter_id <> reported_user_id),
+  UNIQUE (event_id, reporter_id, reported_user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_reports_target ON reports (event_id, reported_user_id);
+
 -- ============================================================================
 -- RLS HELPER FUNCTIONS
 -- ============================================================================
@@ -176,6 +201,25 @@ AS $$
       AND ep.status = 'APPROVED'
       AND e.is_active = TRUE
       AND e.expires_at > NOW()
+  );
+$$;
+
+CREATE OR REPLACE FUNCTION is_phone_blocked_between(p_user_a UUID, p_user_b UUID)
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+    FROM users ua
+    JOIN users ub ON ub.id = p_user_b
+    WHERE ua.id = p_user_a
+      AND (
+        ub.phone = ANY(ua.blocked_phones)
+        OR ua.phone = ANY(ub.blocked_phones)
+      )
   );
 $$;
 
@@ -220,6 +264,7 @@ ALTER TABLE event_participants ENABLE ROW LEVEL SECURITY;
 ALTER TABLE swipes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE matches ENABLE ROW LEVEL SECURITY;
 ALTER TABLE messages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE reports ENABLE ROW LEVEL SECURITY;
 
 -- ORGANIZATIONS
 DROP POLICY IF EXISTS org_select_owner ON organizations;
@@ -230,7 +275,7 @@ DROP POLICY IF EXISTS org_insert_owner ON organizations;
 CREATE POLICY org_insert_owner ON organizations FOR INSERT
   WITH CHECK (owner_user_id = auth.uid());
 
--- EVENTS (Hosts manage own events; approved guests can read active event metadata)
+-- EVENTS
 DROP POLICY IF EXISTS events_select_scoped ON events;
 CREATE POLICY events_select_scoped ON events FOR SELECT
   USING (
@@ -247,22 +292,25 @@ CREATE POLICY events_update_host ON events FOR UPDATE
   USING (is_event_host(id))
   WITH CHECK (is_event_host(id));
 
--- USERS (Guests read own profile + co-attendees in shared approved active events)
+-- USERS (Scoped to shared approved active events & non-blocked phone numbers)
 DROP POLICY IF EXISTS users_select_scoped ON users;
 CREATE POLICY users_select_scoped ON users FOR SELECT
   USING (
     id = auth.uid()
-    OR EXISTS (
-      SELECT 1
-      FROM event_participants ep_target
-      JOIN event_participants ep_viewer ON ep_viewer.event_id = ep_target.event_id
-      JOIN events e ON e.id = ep_target.event_id
-      WHERE ep_target.user_id = users.id
-        AND ep_viewer.user_id = auth.uid()
-        AND ep_viewer.status = 'APPROVED'
-        AND ep_target.status = 'APPROVED'
-        AND e.is_active = TRUE
-        AND e.expires_at > NOW()
+    OR (
+      NOT is_phone_blocked_between(auth.uid(), users.id)
+      AND EXISTS (
+        SELECT 1
+        FROM event_participants ep_target
+        JOIN event_participants ep_viewer ON ep_viewer.event_id = ep_target.event_id
+        JOIN events e ON e.id = ep_target.event_id
+        WHERE ep_target.user_id = users.id
+          AND ep_viewer.user_id = auth.uid()
+          AND ep_viewer.status = 'APPROVED'
+          AND ep_target.status = 'APPROVED'
+          AND e.is_active = TRUE
+          AND e.expires_at > NOW()
+      )
     )
   );
 
@@ -275,7 +323,7 @@ CREATE POLICY users_update_self ON users FOR UPDATE
   USING (id = auth.uid())
   WITH CHECK (id = auth.uid());
 
--- EVENT_PARTICIPANTS (Guests ONLY query participants in events they are APPROVED for)
+-- EVENT_PARTICIPANTS (Guests ONLY query APPROVED participants in their event, excluding blocked phones)
 DROP POLICY IF EXISTS participants_select_scoped ON event_participants;
 CREATE POLICY participants_select_scoped ON event_participants FOR SELECT
   USING (
@@ -284,6 +332,7 @@ CREATE POLICY participants_select_scoped ON event_participants FOR SELECT
     OR (
       status = 'APPROVED'
       AND is_approved_participant(event_id)
+      AND NOT is_phone_blocked_between(auth.uid(), user_id)
     )
   );
 
@@ -296,19 +345,26 @@ CREATE POLICY participants_update_self_or_host ON event_participants FOR UPDATE
   USING (user_id = auth.uid() OR is_event_host(event_id))
   WITH CHECK (user_id = auth.uid() OR is_event_host(event_id));
 
--- SWIPES (Strictly private to swiper; hosts & targets cannot see incoming swipes)
+-- SWIPES (Strictly private to swiper)
 DROP POLICY IF EXISTS swipes_select_own ON swipes;
 CREATE POLICY swipes_select_own ON swipes FOR SELECT
   USING (swiper_id = auth.uid());
 
 DROP POLICY IF EXISTS swipes_insert_own ON swipes;
 CREATE POLICY swipes_insert_own ON swipes FOR INSERT
-  WITH CHECK (swiper_id = auth.uid() AND is_approved_participant(event_id));
+  WITH CHECK (
+    swiper_id = auth.uid()
+    AND is_approved_participant(event_id)
+    AND NOT is_phone_blocked_between(auth.uid(), swiped_id)
+  );
 
--- MATCHES (Visible only to the two matched guests; hosts cannot inspect matches)
+-- MATCHES (Participants only)
 DROP POLICY IF EXISTS matches_select_participants ON matches;
 CREATE POLICY matches_select_participants ON matches FOR SELECT
-  USING (user_a_id = auth.uid() OR user_b_id = auth.uid());
+  USING (
+    (user_a_id = auth.uid() OR user_b_id = auth.uid())
+    AND NOT is_phone_blocked_between(user_a_id, user_b_id)
+  );
 
 DROP POLICY IF EXISTS matches_update_participants ON matches;
 CREATE POLICY matches_update_participants ON matches FOR UPDATE
@@ -323,6 +379,7 @@ CREATE POLICY messages_select_match_only ON messages FOR SELECT
       SELECT 1 FROM matches m
       WHERE m.id = messages.match_id
         AND (m.user_a_id = auth.uid() OR m.user_b_id = auth.uid())
+        AND NOT is_phone_blocked_between(m.user_a_id, m.user_b_id)
     )
   );
 
@@ -334,11 +391,25 @@ CREATE POLICY messages_insert_match_only ON messages FOR INSERT
       SELECT 1 FROM matches m
       WHERE m.id = messages.match_id
         AND (m.user_a_id = auth.uid() OR m.user_b_id = auth.uid())
+        AND NOT is_phone_blocked_between(m.user_a_id, m.user_b_id)
     )
   );
 
+-- REPORTS
+DROP POLICY IF EXISTS reports_select_own ON reports;
+CREATE POLICY reports_select_own ON reports FOR SELECT
+  USING (reporter_id = auth.uid());
+
+DROP POLICY IF EXISTS reports_insert_approved ON reports;
+CREATE POLICY reports_insert_approved ON reports FOR INSERT
+  WITH CHECK (
+    reporter_id = auth.uid()
+    AND reporter_id <> reported_user_id
+    AND is_approved_participant(event_id)
+  );
+
 -- ============================================================================
--- ATOMIC SWIPE + MUTUAL MATCH DETECTION RPC
+-- ATOMIC SWIPE + MUTUAL MATCH DETECTION RPC (LIKE & COMPLIMENT)
 -- ============================================================================
 CREATE OR REPLACE FUNCTION submit_swipe(
   p_event_id UUID,
@@ -373,6 +444,10 @@ BEGIN
     RAISE EXCEPTION 'Swiper is not an approved participant in this active event';
   END IF;
 
+  IF is_phone_blocked_between(v_swiper, p_swiped_id) THEN
+    RAISE EXCEPTION 'Participant is unavailable';
+  END IF;
+
   IF NOT EXISTS (
     SELECT 1 FROM event_participants ep
     WHERE ep.event_id = p_event_id
@@ -385,7 +460,6 @@ BEGIN
   v_low := LEAST(v_swiper, p_swiped_id);
   v_high := GREATEST(v_swiper, p_swiped_id);
 
-  -- Prevent concurrent mutual-like race condition
   PERFORM pg_advisory_xact_lock(
     hashtext(p_event_id::TEXT || ':' || v_low::TEXT || ':' || v_high::TEXT)
   );
@@ -396,13 +470,13 @@ BEGIN
     SET direction = EXCLUDED.direction,
         compliment_text = COALESCE(EXCLUDED.compliment_text, swipes.compliment_text);
 
-  IF p_direction = 'LIKE' THEN
+  IF p_direction IN ('LIKE', 'COMPLIMENT') THEN
     SELECT EXISTS (
       SELECT 1 FROM swipes s
       WHERE s.event_id = p_event_id
         AND s.swiper_id = p_swiped_id
         AND s.swiped_id = v_swiper
-        AND s.direction = 'LIKE'
+        AND s.direction IN ('LIKE', 'COMPLIMENT')
     ) INTO v_reciprocal;
 
     IF v_reciprocal THEN
@@ -431,7 +505,9 @@ RETURNS TABLE (
   total_guests_joined INTEGER,
   pending_approvals INTEGER,
   active_singles INTEGER,
-  matches_made INTEGER
+  matches_made INTEGER,
+  bride_side_count INTEGER,
+  groom_side_count INTEGER
 )
 LANGUAGE plpgsql
 STABLE
@@ -448,6 +524,8 @@ BEGIN
     (SELECT COUNT(*)::INTEGER FROM event_participants ep WHERE ep.event_id = p_event_id),
     (SELECT COUNT(*)::INTEGER FROM event_participants ep WHERE ep.event_id = p_event_id AND ep.status = 'PENDING'),
     (SELECT COUNT(*)::INTEGER FROM event_participants ep WHERE ep.event_id = p_event_id AND ep.status = 'APPROVED'),
-    (SELECT COUNT(*)::INTEGER FROM matches m WHERE m.event_id = p_event_id);
+    (SELECT COUNT(*)::INTEGER FROM matches m WHERE m.event_id = p_event_id),
+    (SELECT COUNT(*)::INTEGER FROM event_participants ep WHERE ep.event_id = p_event_id AND ep.side = 'BRIDE'),
+    (SELECT COUNT(*)::INTEGER FROM event_participants ep WHERE ep.event_id = p_event_id AND ep.side = 'GROOM');
 END;
 $$;

@@ -5,6 +5,7 @@ import type {
   GuestUser,
   MatchRecord,
   Organization,
+  ReportRecord,
   SwipeRecord,
   WeddingEvent,
 } from "@/lib/types/domain";
@@ -30,6 +31,7 @@ export interface SeedDataset {
   swipes: SwipeRecord[];
   matches: MatchRecord[];
   messages: ChatMessage[];
+  reports: ReportRecord[];
 }
 
 export function createSeedDataset(now = new Date()): SeedDataset {
@@ -42,8 +44,8 @@ export function createSeedDataset(now = new Date()): SeedDataset {
       owner_user_id: null,
       name: "Royal Udaipur Celebrations",
       contact_email: "planner@shaadispark.in",
-      subscription_tier: "PREMIUM",
-      credits: 5,
+      plan_tier: "GRAND",
+      event_credits: 4,
       created_at: start,
     },
   ];
@@ -53,13 +55,15 @@ export function createSeedDataset(now = new Date()): SeedDataset {
       id: DEMO_EVENT_ID,
       org_id: DEMO_ORG_ID,
       couple_names: "Rohan & Ananya's Udaipur Wedding",
+      sub_events: ["Mehendi", "Sangeet", "Pheras", "Reception"],
       event_pin: DEMO_CREDENTIALS.eventPin,
       qr_slug: DEMO_CREDENTIALS.qrSlug,
       venue_name: "Taj Lake Palace, Pichola",
       city: "Udaipur",
+      plan_tier: "GRAND",
+      geo_fence_radius_m: 350,
       venue_lat: 24.5754,
       venue_lng: 73.6808,
-      sub_events: ["Mehendi", "Sangeet", "Wedding", "Reception"],
       start_date: start,
       expires_at: expires,
       require_approval: false,
@@ -78,10 +82,14 @@ export function createSeedDataset(now = new Date()): SeedDataset {
     city: string;
     profession: string;
     instagram_handle: string;
+    linkedin_url: string;
     side: "BRIDE" | "GROOM";
     relation_tag: string;
+    attending_functions: string[];
+    live_outfit_status: string;
     icebreaker_prompt: string;
     icebreaker_answer: string;
+    is_incognito?: boolean;
     status?: "PENDING" | "APPROVED" | "HIDDEN";
     palette: [string, string, string];
     motif: "lotus" | "paisley" | "mandala" | "arch";
@@ -96,8 +104,11 @@ export function createSeedDataset(now = new Date()): SeedDataset {
       city: "Delhi",
       profession: "Product Lead at Fintech",
       instagram_handle: "kabir.malhotra",
+      linkedin_url: "https://linkedin.com/in/kabir-malhotra",
       side: "GROOM",
       relation_tag: "Groom's College Roommate",
+      attending_functions: ["Mehendi", "Sangeet", "Pheras", "Reception"],
+      live_outfit_status: "Wearing ivory silk kurta & gold Nehru jacket • Near the Courtyard Bar",
       icebreaker_prompt: "Find me near the...",
       icebreaker_answer: "Live Jalebi & Rabri counter right after the Baraat",
       palette: ["#7A1C24", "#4A0F14", "#D4AF37"],
@@ -113,8 +124,11 @@ export function createSeedDataset(now = new Date()): SeedDataset {
       city: "Mumbai",
       profession: "Architectural Designer",
       instagram_handle: "meera.spaces",
+      linkedin_url: "https://linkedin.com/in/meera-kapoor-arch",
       side: "BRIDE",
       relation_tag: "Bride's Childhood Bestie",
+      attending_functions: ["Mehendi", "Sangeet", "Pheras", "Reception"],
+      live_outfit_status: "Wearing emerald green lehenga • Near the Chaat counter",
       icebreaker_prompt: "Find me near the...",
       icebreaker_answer: "Paneer Tikka platter & guarding Ananya's kaleere",
       palette: ["#8A2230", "#51121B", "#E6C25C"],
@@ -130,8 +144,11 @@ export function createSeedDataset(now = new Date()): SeedDataset {
       city: "Bengaluru",
       profession: "Staff UX Researcher",
       instagram_handle: "tara.nair",
+      linkedin_url: "https://linkedin.com/in/tara-nair-ux",
       side: "BRIDE",
       relation_tag: "Bride's NIFT Wingmate",
+      attending_functions: ["Sangeet", "Pheras", "Reception"],
+      live_outfit_status: "Wearing champagne sequin saree • Front row of Dance Floor",
       icebreaker_prompt: "My signature wedding move is...",
       icebreaker_answer: "The 11 PM Badtameez Dil hook-step without spilling my chai",
       palette: ["#6D1B2B", "#3A0D16", "#D4AF37"],
@@ -147,8 +164,11 @@ export function createSeedDataset(now = new Date()): SeedDataset {
       city: "Pune",
       profession: "Pediatric Dentist",
       instagram_handle: "ishita.smiles",
+      linkedin_url: "https://linkedin.com/in/ishita-verma-dds",
       side: "BRIDE",
       relation_tag: "Bride's First Cousin",
+      attending_functions: ["Mehendi", "Sangeet", "Pheras", "Reception"],
+      live_outfit_status: "Wearing marigold organza sharara • By the Pichola Jetty",
       icebreaker_prompt: "Negotiate joota chupai with me over...",
       icebreaker_answer: "Filter coffee and genuinely good Bollywood trivia",
       palette: ["#7E2320", "#451210", "#E5C158"],
@@ -164,10 +184,14 @@ export function createSeedDataset(now = new Date()): SeedDataset {
       city: "Kolkata",
       profession: "Classical Vocalist & Producer",
       instagram_handle: "rhea.sings",
+      linkedin_url: "https://linkedin.com/in/rhea-sengupta",
       side: "BRIDE",
       relation_tag: "Bride's Music Conservatory Friend",
+      attending_functions: ["Mehendi", "Sangeet"],
+      live_outfit_status: "Wearing crimson banarasi dupatta • Acoustic lounge corner",
       icebreaker_prompt: "Best Sangeet memory so far...",
       icebreaker_answer: "Watching Uncle & Auntie out-dance the entire choreo crew",
+      is_incognito: true,
       palette: ["#611B33", "#360C1B", "#D4AF37"],
       motif: "lotus",
     },
@@ -181,8 +205,11 @@ export function createSeedDataset(now = new Date()): SeedDataset {
       city: "Hyderabad",
       profession: "Climate Venture Analyst",
       instagram_handle: "zoya.q",
+      linkedin_url: "https://linkedin.com/in/zoya-qureshi",
       side: "GROOM",
       relation_tag: "Groom's Work Mentor",
+      attending_functions: ["Sangeet", "Reception"],
+      live_outfit_status: "Wearing midnight blue velvet anarkali • Rooftop Terrace",
       icebreaker_prompt: "Find me near the...",
       icebreaker_answer: "Sunset boat jetty taking golden-hour portraits for everyone",
       palette: ["#7A1C24", "#3F0D13", "#DFB848"],
@@ -198,8 +225,11 @@ export function createSeedDataset(now = new Date()): SeedDataset {
       city: "Mumbai",
       profession: "Maritime Counsel",
       instagram_handle: "arjun.deshmukh",
+      linkedin_url: "https://linkedin.com/in/arjun-deshmukh",
       side: "GROOM",
       relation_tag: "Groom's First Cousin",
+      attending_functions: ["Mehendi", "Sangeet", "Pheras", "Reception"],
+      live_outfit_status: "Wearing maroon bandhgala & pocket square • Baraat Stage",
       icebreaker_prompt: "My signature wedding move is...",
       icebreaker_answer: "Coordinating the Baraat dhol timing & rescuing lost relatives",
       palette: ["#5B1721", "#2F0B10", "#D4AF37"],
@@ -215,10 +245,14 @@ export function createSeedDataset(now = new Date()): SeedDataset {
       city: "Gurugram",
       profession: "Specialty Coffee Roaster",
       instagram_handle: "vivaan.brews",
+      linkedin_url: "https://linkedin.com/in/vivaan-khanna",
       side: "GROOM",
       relation_tag: "Groom's School Friend",
+      attending_functions: ["Mehendi", "Sangeet", "Reception"],
+      live_outfit_status: "Wearing sage linen sherwani • Espresso & Chai Counter",
       icebreaker_prompt: "Ask me about...",
       icebreaker_answer: "The secret pour-over bar I smuggled into Suite 204",
+      is_incognito: true,
       palette: ["#721D1D", "#3B0E0E", "#E3BF54"],
       motif: "paisley",
     },
@@ -232,8 +266,11 @@ export function createSeedDataset(now = new Date()): SeedDataset {
       city: "Kochi",
       profession: "Documentary Filmmaker",
       instagram_handle: "devika.frames",
+      linkedin_url: "https://linkedin.com/in/devika-menon",
       side: "BRIDE",
       relation_tag: "Bride's Family Friend",
+      attending_functions: ["Mehendi", "Pheras", "Reception"],
+      live_outfit_status: "Wearing kasavu gold saree • Mehendi Courtyard",
       icebreaker_prompt: "Find me near the...",
       icebreaker_answer: "Mehendi courtyard hunting for the crispiest moong dal chilla",
       palette: ["#6F1B2E", "#3D0D18", "#D4AF37"],
@@ -249,8 +286,11 @@ export function createSeedDataset(now = new Date()): SeedDataset {
       city: "Jaipur",
       profession: "Heritage Hotelier",
       instagram_handle: "sid.rao",
+      linkedin_url: "https://linkedin.com/in/siddharth-rao",
       side: "GROOM",
       relation_tag: "Groom's MBA Batchmate",
+      attending_functions: ["Sangeet", "Reception"],
+      live_outfit_status: "Wearing charcoal achkan • Lakeview Verandah",
       icebreaker_prompt: "My signature wedding move is...",
       icebreaker_answer: "Knowing every hidden lakeside terrace in Udaipur",
       status: "PENDING",
@@ -268,6 +308,7 @@ export function createSeedDataset(now = new Date()): SeedDataset {
     city: p.city,
     profession: p.profession,
     instagram_handle: p.instagram_handle,
+    linkedin_url: p.linkedin_url,
     avatar_url: createFestiveAvatarDataUrl({
       initials: p.initials,
       bgStart: p.palette[0],
@@ -276,6 +317,7 @@ export function createSeedDataset(now = new Date()): SeedDataset {
       motif: p.motif,
     }),
     is_verified: true,
+    blocked_phones: [],
     created_at: start,
   }));
 
@@ -285,23 +327,24 @@ export function createSeedDataset(now = new Date()): SeedDataset {
     user_id: p.id,
     side: p.side,
     relation_tag: p.relation_tag,
+    attending_functions: p.attending_functions,
+    live_outfit_status: p.live_outfit_status,
     icebreaker_prompt: p.icebreaker_prompt,
     icebreaker_answer: p.icebreaker_answer,
+    is_incognito: p.is_incognito ?? false,
     status: p.status ?? "APPROVED",
     hide_from_relatives: false,
-    blocked_phone_hashes: [],
     joined_at: start,
   }));
 
-  // Pre-seed incoming likes to Kabir so swiping right on Meera or Tara triggers an instant match!
   const swipes: SwipeRecord[] = [
     {
       id: "50000000-0000-4000-8000-000000000001",
       event_id: DEMO_EVENT_ID,
       swiper_id: "30000000-0000-4000-8000-000000000002", // Meera
       swiped_id: DEMO_GUEST_USER_ID,
-      direction: "LIKE",
-      compliment_text: "Loved your Sangeet toast for Rohan!",
+      direction: "COMPLIMENT",
+      compliment_text: "10/10 silk kurta! Meet near the Chaat counter?",
       created_at: start,
     },
     {
@@ -313,7 +356,6 @@ export function createSeedDataset(now = new Date()): SeedDataset {
       compliment_text: "See you near the dance floor!",
       created_at: start,
     },
-    // Existing mutual match with Ishita Verma
     {
       id: "50000000-0000-4000-8000-000000000003",
       event_id: DEMO_EVENT_ID,
@@ -371,5 +413,6 @@ export function createSeedDataset(now = new Date()): SeedDataset {
     swipes,
     matches,
     messages,
+    reports: [],
   };
 }

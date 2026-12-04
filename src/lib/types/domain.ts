@@ -1,16 +1,43 @@
-export type SubscriptionTier = "BASIC" | "PREMIUM" | "ENTERPRISE";
+export type PlanTier = "INTIMATE" | "GRAND" | "ROYAL";
 export type WeddingSide = "BRIDE" | "GROOM";
 export type ParticipantStatus = "PENDING" | "APPROVED" | "HIDDEN";
-export type SwipeDirection = "LIKE" | "PASS";
+export type SwipeDirection = "LIKE" | "PASS" | "COMPLIMENT";
 export type GuestGender = "WOMAN" | "MAN" | "NON_BINARY";
+
+export const PLAN_TIERS: Record<
+  PlanTier,
+  { id: PlanTier; label: string; guestCapLabel: string; maxGuests: number; priceInr: number }
+> = {
+  INTIMATE: {
+    id: "INTIMATE",
+    label: "Intimate",
+    guestCapLabel: "Up to 150 guests",
+    maxGuests: 150,
+    priceInr: 4999,
+  },
+  GRAND: {
+    id: "GRAND",
+    label: "Grand",
+    guestCapLabel: "Up to 500 guests",
+    maxGuests: 500,
+    priceInr: 9999,
+  },
+  ROYAL: {
+    id: "ROYAL",
+    label: "Royal",
+    guestCapLabel: "500+ guests",
+    maxGuests: 2000,
+    priceInr: 17999,
+  },
+};
 
 export interface Organization {
   id: string;
   owner_user_id: string | null;
   name: string;
-  contact_email: string | null;
-  subscription_tier: SubscriptionTier;
-  credits: number;
+  contact_email: string;
+  plan_tier: PlanTier;
+  event_credits: number;
   created_at: string;
 }
 
@@ -18,13 +45,15 @@ export interface WeddingEvent {
   id: string;
   org_id: string;
   couple_names: string;
+  sub_events: string[];
   event_pin: string;
   qr_slug: string;
   venue_name: string;
   city: string;
+  plan_tier: PlanTier;
+  geo_fence_radius_m: number | null;
   venue_lat: number | null;
   venue_lng: number | null;
-  sub_events: string[];
   start_date: string;
   expires_at: string;
   require_approval: boolean;
@@ -41,8 +70,10 @@ export interface GuestUser {
   city: string;
   profession: string;
   instagram_handle: string | null;
+  linkedin_url: string | null;
   avatar_url: string;
   is_verified: boolean;
+  blocked_phones: string[];
   created_at: string;
 }
 
@@ -52,11 +83,13 @@ export interface EventParticipant {
   user_id: string;
   side: WeddingSide;
   relation_tag: string;
+  attending_functions: string[];
+  live_outfit_status: string;
   icebreaker_prompt: string;
   icebreaker_answer: string;
+  is_incognito: boolean;
   status: ParticipantStatus;
   hide_from_relatives: boolean;
-  blocked_phone_hashes: string[];
   joined_at: string;
 }
 
@@ -88,6 +121,15 @@ export interface ChatMessage {
   created_at: string;
 }
 
+export interface ReportRecord {
+  id: string;
+  event_id: string;
+  reporter_id: string;
+  reported_user_id: string;
+  reason: string;
+  created_at: string;
+}
+
 export interface DiscoveryCandidate {
   user_id: string;
   full_name: string;
@@ -99,8 +141,11 @@ export interface DiscoveryCandidate {
   is_verified: boolean;
   side: WeddingSide;
   relation_tag: string;
+  attending_functions: string[];
+  live_outfit_status: string;
   icebreaker_prompt: string;
   icebreaker_answer: string;
+  is_incognito: boolean;
   compliment_received: string | null;
 }
 
@@ -117,9 +162,12 @@ export interface MatchWithProfile {
     avatar_url: string;
     side: WeddingSide;
     relation_tag: string;
+    attending_functions: string[];
+    live_outfit_status: string;
     icebreaker_prompt: string;
     icebreaker_answer: string;
     instagram_handle: string | null;
+    linkedin_url: string | null;
   };
   my_instagram_shared: boolean;
   partner_instagram_shared: boolean;

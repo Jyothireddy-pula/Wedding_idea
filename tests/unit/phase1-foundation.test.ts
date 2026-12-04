@@ -123,7 +123,9 @@ describe("Phase 1 — Zod validation & strict 18+ enforcement", () => {
       coupleNames: "Ananya & Rohan's Wedding",
       venueName: "Taj Lake Palace",
       city: "Udaipur",
-      subEvents: ["Mehendi", "Sangeet", "Wedding"],
+      planTier: "GRAND",
+      geoFenceRadiusM: 350,
+      subEvents: ["Mehendi", "Sangeet", "Pheras", "Reception"],
       startDate: "2026-12-10T10:00:00Z",
       expiresInDays: 7,
       requireApproval: false,
@@ -142,9 +144,13 @@ describe("Phase 1 — Zod validation & strict 18+ enforcement", () => {
       profession: "Product Designer",
       side: "BRIDE",
       relationTag: "Bride's Cousin",
+      attendingFunctions: ["Sangeet", "Pheras"],
+      liveOutfitStatus: "Wearing emerald green lehenga • Near the Chaat counter",
+      isIncognito: false,
       icebreakerPrompt: "Find me near the...",
       icebreakerAnswer: "Paneer tikka counter",
       instagramHandle: "@meera.designs",
+      linkedinUrl: "https://linkedin.com/in/meera",
       selfieVerified: true,
     });
     expect(validJoin.success).toBe(true);
@@ -155,8 +161,8 @@ describe("Phase 1 — Zod validation & strict 18+ enforcement", () => {
     const validSwipe = submitSwipeSchema.safeParse({
       eventId: "11111111-1111-4111-8111-111111111111",
       swipedUserId: "22222222-2222-4222-8222-222222222222",
-      direction: "LIKE",
-      complimentText: "Great Sangeet energy!",
+      direction: "COMPLIMENT",
+      complimentText: "10/10 outfit—meet at the bar?",
     });
     expect(validSwipe.success).toBe(true);
 

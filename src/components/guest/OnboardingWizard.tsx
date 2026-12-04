@@ -4,14 +4,17 @@ import {
   ArrowLeft,
   Camera,
   CheckCircle2,
+  EyeOff,
   Lock,
   ShieldCheck,
   Sparkles,
+  UserCheck,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
 import {
+  enterDemoGuestAction,
   joinEventWithPinAction,
   sendOtpAction,
 } from "@/app/actions/wedding";
@@ -56,7 +59,7 @@ export function OnboardingWizard({ event }: { event: WeddingEvent }) {
   );
   const [selfieVerified, setSelfieVerified] = useState(false);
 
-  // Step 3: Wedding Context
+  // Step 3: Wedding Context & Functions
   const [fullName, setFullName] = useState("");
   const [dob, setDob] = useState("1998-05-15");
   const [gender, setGender] = useState<GuestGender>("WOMAN");
@@ -64,13 +67,21 @@ export function OnboardingWizard({ event }: { event: WeddingEvent }) {
   const [profession, setProfession] = useState("");
   const [side, setSide] = useState<WeddingSide>("BRIDE");
   const [relationTag, setRelationTag] = useState(RELATION_OPTIONS[0]!);
+  const [attendingFunctions, setAttendingFunctions] = useState<string[]>(
+    event.sub_events
+  );
 
-  // Step 4: Icebreaker & Instagram
+  // Step 4: Live Outfit, Icebreaker, Incognito & Socials
+  const [liveOutfitStatus, setLiveOutfitStatus] = useState(
+    "Wearing festive attire • Near the Courtyard"
+  );
+  const [isIncognito, setIsIncognito] = useState(false);
   const [icebreakerPrompt, setIcebreakerPrompt] = useState(
     ICEBREAKER_PROMPTS[0]!
   );
   const [icebreakerAnswer, setIcebreakerAnswer] = useState("");
   const [instagramHandle, setInstagramHandle] = useState("");
+  const [linkedinUrl, setLinkedinUrl] = useState("");
 
   const handleSendOtp = () => {
     setError(null);
@@ -82,6 +93,13 @@ export function OnboardingWizard({ event }: { event: WeddingEvent }) {
       }
       setPhone(res.phone);
       setOtpSentHint(res.demoHint);
+    });
+  };
+
+  const handleDemoBypass = () => {
+    startTransition(async () => {
+      const res = await enterDemoGuestAction();
+      if (res.ok) router.push(res.redirectTo);
     });
   };
 
@@ -137,9 +155,13 @@ export function OnboardingWizard({ event }: { event: WeddingEvent }) {
         profession,
         side,
         relationTag,
+        attendingFunctions,
+        liveOutfitStatus,
+        isIncognito,
         icebreakerPrompt,
         icebreakerAnswer,
         instagramHandle,
+        linkedinUrl,
         avatarDataUrl: selfieDataUrl,
         selfieVerified: true,
       });
@@ -165,7 +187,7 @@ export function OnboardingWizard({ event }: { event: WeddingEvent }) {
         <Badge variant="gold">Step {step} of 4</Badge>
       </div>
 
-      <Card className="mb-5 p-4">
+      <Card className="mb-4 p-4">
         <p className="text-[11px] font-semibold uppercase tracking-wider text-maroon">
           Welcome to
         </p>
@@ -219,7 +241,7 @@ export function OnboardingWizard({ event }: { event: WeddingEvent }) {
 
           <div>
             <label className="mb-1 block text-xs font-semibold text-stone-600">
-              Mobile Number (India +91 or Intl)
+              Mobile Number (+91 India or Intl)
             </label>
             <div className="flex gap-2">
               <Input
@@ -277,6 +299,18 @@ export function OnboardingWizard({ event }: { event: WeddingEvent }) {
           >
             Verify &amp; Continue
           </Button>
+
+          <Button
+            type="button"
+            variant="gold"
+            size="md"
+            className="w-full"
+            onClick={handleDemoBypass}
+            disabled={isPending}
+          >
+            <UserCheck className="h-4 w-4" />
+            1-Click Demo Bypass (Enter as Kabir)
+          </Button>
         </Card>
       )}
 
@@ -285,7 +319,7 @@ export function OnboardingWizard({ event }: { event: WeddingEvent }) {
           <div className="flex items-center gap-2">
             <Camera className="h-5 w-5 text-maroon" />
             <h2 className="font-serif text-lg font-semibold">
-              2. Mandatory Selfie Verification
+              2. Mandatory Live Selfie Verification
             </h2>
           </div>
           <p className="text-xs leading-relaxed text-stone-600">
@@ -343,7 +377,7 @@ export function OnboardingWizard({ event }: { event: WeddingEvent }) {
               >
                 <ShieldCheck className="h-4 w-4" />
                 {selfieVerified
-                  ? "Liveness Check Passed ✓"
+                  ? "Liveness Badge Verified ✓"
                   : "Run Prototype Liveness Check"}
               </Button>
             </div>
@@ -373,7 +407,7 @@ export function OnboardingWizard({ event }: { event: WeddingEvent }) {
       {step === 3 && (
         <Card className="space-y-4 p-5">
           <h2 className="font-serif text-lg font-semibold">
-            3. Your Wedding Context
+            3. Wedding Context &amp; Functions
           </h2>
 
           <div className="grid grid-cols-2 gap-2">
@@ -481,6 +515,39 @@ export function OnboardingWizard({ event }: { event: WeddingEvent }) {
             </select>
           </div>
 
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-stone-600">
+              Functions You Are Attending
+            </label>
+            <div className="flex flex-wrap gap-1.5">
+              {event.sub_events.map((fnName) => {
+                const selected = attendingFunctions.includes(fnName);
+                return (
+                  <button
+                    key={fnName}
+                    type="button"
+                    onClick={() =>
+                      setAttendingFunctions((prev) =>
+                        selected
+                          ? prev.length > 1
+                            ? prev.filter((x) => x !== fnName)
+                            : prev
+                          : [...prev, fnName]
+                      )
+                    }
+                    className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
+                      selected
+                        ? "border-maroon bg-maroon text-ivory"
+                        : "border-stone-300 bg-white text-stone-600"
+                    }`}
+                  >
+                    {fnName}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <div className="flex gap-2 pt-2">
             <Button
               type="button"
@@ -502,7 +569,7 @@ export function OnboardingWizard({ event }: { event: WeddingEvent }) {
                 setStep(4);
               }}
             >
-              Next: Icebreaker
+              Next: Outfit &amp; Prompts
             </Button>
           </div>
         </Card>
@@ -514,13 +581,25 @@ export function OnboardingWizard({ event }: { event: WeddingEvent }) {
             <div className="flex items-center gap-2">
               <Sparkles className="h-5 w-5 text-maroon" />
               <h2 className="font-serif text-lg font-semibold">
-                4. Wedding Icebreaker
+                4. Live Outfit, Icebreaker &amp; Privacy
               </h2>
             </div>
 
             <div>
               <label className="mb-1 block text-xs font-semibold text-stone-600">
-                Choose Prompt
+                Live Outfit / Spot-Me Status
+              </label>
+              <Input
+                value={liveOutfitStatus}
+                onChange={(e) => setLiveOutfitStatus(e.target.value)}
+                placeholder="e.g. Wearing emerald green lehenga • Near the Chaat counter"
+                maxLength={160}
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-stone-600">
+                Choose Icebreaker Prompt
               </label>
               <select
                 value={icebreakerPrompt}
@@ -540,7 +619,7 @@ export function OnboardingWizard({ event }: { event: WeddingEvent }) {
                 Your Answer
               </label>
               <Textarea
-                rows={3}
+                rows={2}
                 value={icebreakerAnswer}
                 onChange={(e) => setIcebreakerAnswer(e.target.value)}
                 placeholder="e.g. Paneer Tikka Counter / Open Bar / Sangeet Dance Floor"
@@ -548,19 +627,52 @@ export function OnboardingWizard({ event }: { event: WeddingEvent }) {
               />
             </div>
 
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-stone-600">
-                Instagram Handle (Optional)
-              </label>
-              <Input
-                value={instagramHandle}
-                onChange={(e) => setInstagramHandle(e.target.value)}
-                placeholder="@yourhandle"
-              />
-              <p className="mt-1 text-[11px] text-stone-500">
-                Hidden by default—revealed ONLY upon mutual match if you opt in.
-              </p>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-stone-600">
+                  Instagram (Optional)
+                </label>
+                <Input
+                  value={instagramHandle}
+                  onChange={(e) => setInstagramHandle(e.target.value)}
+                  placeholder="@yourhandle"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-stone-600">
+                  LinkedIn URL (Optional)
+                </label>
+                <Input
+                  value={linkedinUrl}
+                  onChange={(e) => setLinkedinUrl(e.target.value)}
+                  placeholder="https://linkedin.com/in/..."
+                />
+              </div>
             </div>
+            <p className="text-[11px] text-stone-500">
+              Social handles stay hidden until you mutually match and choose to
+              share.
+            </p>
+
+            <label className="flex cursor-pointer items-start justify-between gap-3 rounded-2xl border border-gold/40 bg-ivory p-3">
+              <div className="flex items-start gap-2">
+                <EyeOff className="mt-0.5 h-4 w-4 shrink-0 text-maroon" />
+                <div>
+                  <p className="text-xs font-semibold text-charcoal">
+                    Incognito / Selective Reveal
+                  </p>
+                  <p className="text-[11px] text-stone-500">
+                    Keep my photo blurred in Discover until I swipe right on someone.
+                  </p>
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={isIncognito}
+                onChange={(e) => setIsIncognito(e.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-maroon"
+              />
+            </label>
 
             <div className="flex gap-2 pt-2">
               <Button

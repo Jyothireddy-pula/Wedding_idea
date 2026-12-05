@@ -1,4 +1,3 @@
-import { redirect } from "next/navigation";
 import { getGuestAppState } from "@/app/actions/wedding";
 import { GuestApp } from "@/components/guest/GuestApp";
 
@@ -13,10 +12,5 @@ export default async function GuestAppPage({
     searchParams,
     getGuestAppState(),
   ]);
-
-  if (initialData.phase === "pin_otp") {
-    redirect(pin ? `/?pin=${encodeURIComponent(pin)}` : "/");
-  }
-
-  return <GuestApp initialData={initialData} />;
+  return <GuestApp initialData={initialData} initialPin={pin ?? ""} />;
 }

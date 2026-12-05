@@ -1,16 +1,7 @@
 export type WeddingSide = "BRIDE" | "GROOM";
 
-export interface AdminAccount {
-  id: string;
-  user_id: string;
-  email: string;
-  full_name: string;
-  created_at: string;
-}
-
 export interface WeddingEvent {
   id: string;
-  created_by: string;
   couple_names: string;
   venue: string;
   wedding_date: string;
@@ -21,9 +12,7 @@ export interface WeddingEvent {
 
 export interface WeddingGuest {
   id: string;
-  user_id: string;
   event_id: string;
-  phone_number: string;
   full_name: string;
   age: number;
   profession: string;
@@ -31,7 +20,7 @@ export interface WeddingGuest {
   relation_tag: string;
   prompt_answer: string;
   instagram_handle: string | null;
-  photo_urls: string[]; // 1 to 3 photos
+  photo_url: string;
   created_at: string;
 }
 

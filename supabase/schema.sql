@@ -1,9 +1,5 @@
 -- ============================================================================
--- ShaadiSpark — PostgreSQL, RLS & Supabase Storage Migration (schema.sql)
--- Strict Auth Boundaries:
---   - `admins` allowlist controls /admin access & event creation
---   - `guests` strictly scoped to their verified `event_id` with 1..3 `photo_urls`
---   - `guest-photos` Storage bucket with authenticated upload policies (<=5MB)
+-- ShaadiSpark — Minimal 5-Table PostgreSQL / Supabase Migration (schema.sql)
 -- ============================================================================
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
@@ -13,24 +9,10 @@ DO $$ BEGIN
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
 -- ----------------------------------------------------------------------------
--- 1. ADMINS (Whitelisted Wedding Planners)
--- ----------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS admins (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  user_id UUID NOT NULL UNIQUE REFERENCES auth.users(id) ON DELETE CASCADE,
-  email TEXT NOT NULL UNIQUE,
-  full_name TEXT NOT NULL CHECK (char_length(trim(full_name)) BETWEEN 2 AND 100),
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
-CREATE INDEX IF NOT EXISTS idx_admins_user_id ON admins (user_id);
-
--- ----------------------------------------------------------------------------
--- 2. EVENTS (Created by whitelisted admins)
+-- 1. EVENTS
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS events (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  created_by UUID NOT NULL REFERENCES admins(id) ON DELETE RESTRICT,
   couple_names TEXT NOT NULL CHECK (char_length(trim(couple_names)) BETWEEN 3 AND 120),
   venue TEXT NOT NULL CHECK (char_length(trim(venue)) BETWEEN 2 AND 140),
   wedding_date DATE NOT NULL DEFAULT CURRENT_DATE,
@@ -40,16 +22,14 @@ CREATE TABLE IF NOT EXISTS events (
 );
 
 CREATE INDEX IF NOT EXISTS idx_events_pin ON events (event_pin);
-CREATE INDEX IF NOT EXISTS idx_events_created_by ON events (created_by);
 
 -- ----------------------------------------------------------------------------
--- 3. GUESTS (Phone-verified, event-scoped, 1..3 photos enforced)
+-- 2. GUESTS (Strictly scoped to event_id)
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS guests (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  auth_user_id UUID DEFAULT auth.uid(),
   event_id UUID NOT NULL REFERENCES events(id) ON DELETE CASCADE,
-  phone_number TEXT NOT NULL,
   full_name TEXT NOT NULL CHECK (char_length(trim(full_name)) BETWEEN 2 AND 80),
   age INTEGER NOT NULL CHECK (age BETWEEN 18 AND 99),
   profession TEXT NOT NULL CHECK (char_length(trim(profession)) BETWEEN 2 AND 100),
@@ -59,16 +39,15 @@ CREATE TABLE IF NOT EXISTS guests (
   instagram_handle TEXT CHECK (
     instagram_handle IS NULL OR instagram_handle ~ '^[A-Za-z0-9._]{1,30}$'
   ),
-  photo_urls TEXT[] NOT NULL CHECK (array_length(photo_urls, 1) BETWEEN 1 AND 3),
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  UNIQUE (event_id, user_id)
+  photo_url TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS idx_guests_event_side ON guests (event_id, side);
-CREATE INDEX IF NOT EXISTS idx_guests_user_event ON guests (user_id, event_id);
+CREATE INDEX IF NOT EXISTS idx_guests_auth_event ON guests (auth_user_id, event_id);
 
 -- ----------------------------------------------------------------------------
--- 4. SWIPES (Private Pass / Like)
+-- 3. SWIPES (Private Pass / Like)
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS swipes (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -84,7 +63,7 @@ CREATE TABLE IF NOT EXISTS swipes (
 CREATE INDEX IF NOT EXISTS idx_swipes_mutual ON swipes (event_id, swiped_id, swiper_id, liked);
 
 -- ----------------------------------------------------------------------------
--- 5. MATCHES (Canonical guest_a_id < guest_b_id)
+-- 4. MATCHES (Canonical guest_a_id < guest_b_id prevents duplicate matches)
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS matches (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -99,7 +78,7 @@ CREATE TABLE IF NOT EXISTS matches (
 CREATE INDEX IF NOT EXISTS idx_matches_event_guests ON matches (event_id, guest_a_id, guest_b_id);
 
 -- ----------------------------------------------------------------------------
--- 6. MESSAGES (Real-time 1-on-1 match chat)
+-- 5. MESSAGES (Real-time 1-on-1 match chat)
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS messages (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -114,26 +93,6 @@ CREATE INDEX IF NOT EXISTS idx_messages_match_time ON messages (match_id, create
 -- ============================================================================
 -- RLS HELPER FUNCTIONS
 -- ============================================================================
-CREATE OR REPLACE FUNCTION current_admin_id()
-RETURNS UUID
-LANGUAGE sql
-STABLE
-SECURITY DEFINER
-SET search_path = public
-AS $$
-  SELECT a.id FROM admins a WHERE a.user_id = auth.uid() LIMIT 1;
-$$;
-
-CREATE OR REPLACE FUNCTION is_whitelisted_admin()
-RETURNS BOOLEAN
-LANGUAGE sql
-STABLE
-SECURITY DEFINER
-SET search_path = public
-AS $$
-  SELECT current_admin_id() IS NOT NULL;
-$$;
-
 CREATE OR REPLACE FUNCTION current_guest_id_for_event(p_event_id UUID)
 RETURNS UUID
 LANGUAGE sql
@@ -145,7 +104,7 @@ AS $$
   FROM guests g
   JOIN events e ON e.id = g.event_id
   WHERE g.event_id = p_event_id
-    AND g.user_id = auth.uid()
+    AND g.auth_user_id = auth.uid()
     AND e.expires_at > NOW()
   LIMIT 1;
 $$;
@@ -163,47 +122,32 @@ $$;
 -- ============================================================================
 -- ROW LEVEL SECURITY (RLS) POLICIES
 -- ============================================================================
-ALTER TABLE admins ENABLE ROW LEVEL SECURITY;
 ALTER TABLE events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE guests ENABLE ROW LEVEL SECURITY;
 ALTER TABLE swipes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE matches ENABLE ROW LEVEL SECURITY;
 ALTER TABLE messages ENABLE ROW LEVEL SECURITY;
 
--- ADMINS
-DROP POLICY IF EXISTS admins_select_self ON admins;
-CREATE POLICY admins_select_self ON admins FOR SELECT
-  USING (user_id = auth.uid());
+-- EVENTS: Guests can only read their own active event
+DROP POLICY IF EXISTS events_select_member ON events;
+CREATE POLICY events_select_member ON events FOR SELECT
+  USING (is_guest_in_event(id));
 
--- EVENTS: Whitelisted admins manage own events; guests read their own active event
-DROP POLICY IF EXISTS events_select_scoped ON events;
-CREATE POLICY events_select_scoped ON events FOR SELECT
-  USING (created_by = current_admin_id() OR is_guest_in_event(id));
-
-DROP POLICY IF EXISTS events_insert_admin ON events;
-CREATE POLICY events_insert_admin ON events FOR INSERT
-  WITH CHECK (is_whitelisted_admin() AND created_by = current_admin_id());
-
-DROP POLICY IF EXISTS events_update_admin ON events;
-CREATE POLICY events_update_admin ON events FOR UPDATE
-  USING (created_by = current_admin_id())
-  WITH CHECK (created_by = current_admin_id());
-
--- GUESTS: Guests ONLY see people inside their own event_id
+-- GUESTS: Guests can ONLY see people inside their own event_id
 DROP POLICY IF EXISTS guests_select_same_event ON guests;
 CREATE POLICY guests_select_same_event ON guests FOR SELECT
-  USING (user_id = auth.uid() OR is_guest_in_event(event_id));
+  USING (auth_user_id = auth.uid() OR is_guest_in_event(event_id));
 
 DROP POLICY IF EXISTS guests_insert_self ON guests;
 CREATE POLICY guests_insert_self ON guests FOR INSERT
-  WITH CHECK (user_id = auth.uid());
+  WITH CHECK (auth_user_id = auth.uid());
 
 DROP POLICY IF EXISTS guests_update_self ON guests;
 CREATE POLICY guests_update_self ON guests FOR UPDATE
-  USING (user_id = auth.uid())
-  WITH CHECK (user_id = auth.uid());
+  USING (auth_user_id = auth.uid())
+  WITH CHECK (auth_user_id = auth.uid());
 
--- SWIPES: Strictly private to the swiper
+-- SWIPES: Strictly private to the swiper (never expose who liked you)
 DROP POLICY IF EXISTS swipes_select_own ON swipes;
 CREATE POLICY swipes_select_own ON swipes FOR SELECT
   USING (swiper_id = current_guest_id_for_event(event_id));
@@ -212,7 +156,7 @@ DROP POLICY IF EXISTS swipes_insert_own ON swipes;
 CREATE POLICY swipes_insert_own ON swipes FOR INSERT
   WITH CHECK (swiper_id = current_guest_id_for_event(event_id));
 
--- MATCHES: Only the two matched guests
+-- MATCHES: Only the two matched guests can read
 DROP POLICY IF EXISTS matches_select_participants ON matches;
 CREATE POLICY matches_select_participants ON matches FOR SELECT
   USING (
@@ -220,7 +164,7 @@ CREATE POLICY matches_select_participants ON matches FOR SELECT
     OR guest_b_id = current_guest_id_for_event(event_id)
   );
 
--- MESSAGES: Only the two matched guests
+-- MESSAGES: Only the two matched guests can read and send
 DROP POLICY IF EXISTS messages_select_match_only ON messages;
 CREATE POLICY messages_select_match_only ON messages FOR SELECT
   USING (
@@ -320,102 +264,3 @@ BEGIN
   RETURN QUERY SELECT (v_match_id IS NOT NULL), v_match_id;
 END;
 $$;
-
--- ============================================================================
--- ANONYMOUS PIN LOOKUP RPC (Returns single active event by exact 6-digit PIN)
--- ============================================================================
-CREATE OR REPLACE FUNCTION lookup_event_by_pin(p_pin TEXT)
-RETURNS TABLE (
-  id UUID,
-  couple_names TEXT,
-  venue TEXT,
-  wedding_date DATE,
-  event_pin CHAR(6),
-  expires_at TIMESTAMPTZ
-)
-LANGUAGE sql
-STABLE
-SECURITY DEFINER
-SET search_path = public
-AS $$
-  SELECT e.id, e.couple_names, e.venue, e.wedding_date, e.event_pin, e.expires_at
-  FROM events e
-  WHERE e.event_pin = trim(p_pin)
-    AND e.expires_at > NOW()
-  LIMIT 1;
-$$;
-
-GRANT EXECUTE ON FUNCTION lookup_event_by_pin(TEXT) TO anon, authenticated;
-
--- ============================================================================
--- ANONYMIZED EVENT COUNTERS RPC FOR ADMINS (Zero chat/swipe access)
--- ============================================================================
-CREATE OR REPLACE FUNCTION get_event_counters(p_event_id UUID)
-RETURNS TABLE (
-  total_guests_joined INTEGER,
-  active_singles INTEGER,
-  matches_made INTEGER
-)
-LANGUAGE plpgsql
-STABLE
-SECURITY DEFINER
-SET search_path = public
-AS $$
-BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM events e WHERE e.id = p_event_id AND e.created_by = current_admin_id()
-  ) THEN
-    RAISE EXCEPTION 'Forbidden';
-  END IF;
-
-  RETURN QUERY
-  SELECT
-    (SELECT COUNT(*)::INTEGER FROM guests g WHERE g.event_id = p_event_id),
-    (SELECT COUNT(*)::INTEGER FROM guests g WHERE g.event_id = p_event_id),
-    (SELECT COUNT(*)::INTEGER FROM matches m WHERE m.event_id = p_event_id);
-END;
-$$;
-
--- ============================================================================
--- 7. SUPABASE STORAGE: `guest-photos` BUCKET & POLICIES
--- Public read bucket, authenticated upload scoped to `{auth.uid()}/...`, max 5MB
--- ============================================================================
-DO $$
-BEGIN
-  IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'storage' AND table_name = 'buckets') THEN
-    INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-    VALUES (
-      'guest-photos',
-      'guest-photos',
-      TRUE,
-      5242880, -- 5 MiB max per image
-      ARRAY['image/jpeg', 'image/png', 'image/webp']
-    )
-    ON CONFLICT (id) DO UPDATE SET
-      public = TRUE,
-      file_size_limit = 5242880,
-      allowed_mime_types = ARRAY['image/jpeg', 'image/png', 'image/webp'];
-  END IF;
-
-  IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'storage' AND table_name = 'objects') THEN
-    DROP POLICY IF EXISTS guest_photos_public_read ON storage.objects;
-    CREATE POLICY guest_photos_public_read ON storage.objects FOR SELECT
-      USING (bucket_id = 'guest-photos');
-
-    DROP POLICY IF EXISTS guest_photos_auth_upload ON storage.objects;
-    CREATE POLICY guest_photos_auth_upload ON storage.objects FOR INSERT
-      TO authenticated
-      WITH CHECK (
-        bucket_id = 'guest-photos'
-        AND (storage.foldername(name))[1] = auth.uid()::TEXT
-      );
-
-    DROP POLICY IF EXISTS guest_photos_auth_delete ON storage.objects;
-    CREATE POLICY guest_photos_auth_delete ON storage.objects FOR DELETE
-      TO authenticated
-      USING (
-        bucket_id = 'guest-photos'
-        AND (storage.foldername(name))[1] = auth.uid()::TEXT
-      );
-  END IF;
-END $$;

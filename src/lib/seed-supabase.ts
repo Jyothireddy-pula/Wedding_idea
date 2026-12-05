@@ -3,7 +3,7 @@ import { createSeedDataset } from "@/lib/seed";
 
 /**
  * Seeds a live Supabase database with 1 active wedding ("Rohan & Ananya")
- * and 8 realistic Indian guest profiles (with 1-3 photo_urls each).
+ * and 8 realistic Indian guest profiles.
  */
 export async function seedLiveSupabase() {
   const admin = createSupabaseAdminClient();
@@ -14,11 +14,6 @@ export async function seedLiveSupabase() {
   }
 
   const dataset = createSeedDataset();
-
-  const { error: adminErr } = await admin
-    .from("admins")
-    .upsert(dataset.admins, { onConflict: "id" });
-  if (adminErr) throw adminErr;
 
   const { error: eventErr } = await admin
     .from("events")
@@ -46,7 +41,6 @@ export async function seedLiveSupabase() {
   if (msgErr) throw msgErr;
 
   return {
-    seededAdmins: dataset.admins.length,
     seededEvents: dataset.events.length,
     seededGuests: dataset.guests.length,
     seededMatches: dataset.matches.length,

@@ -9,37 +9,40 @@ import {
 } from "framer-motion";
 import {
   ArrowLeft,
-  ArrowRight,
   Briefcase,
+  Camera,
   CheckCircle2,
   Clock,
   Flame,
   Heart,
-  ImagePlus,
   Instagram,
   LogOut,
   MessageCircle,
   MessageCircleHeart,
+  QrCode,
   Send,
   Sparkles,
+  UserCheck,
   X,
 } from "lucide-react";
-import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import Link from "next/link";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import {
+  enterDemoGuestAction,
   getGuestAppState,
   getMatchMessagesAction,
   joinEvent,
   logoutGuestAction,
+  lookupEventByPinAction,
   sendMessage,
   swipeGuest,
-  uploadGuestPhotos,
   type GuestAppState,
 } from "@/app/actions/wedding";
 import { Badge, Button, Card, Input } from "@/components/ui/primitives";
 import { createSupabaseBrowserClient } from "@/lib/db/supabase";
+import { DEMO_CREDENTIALS } from "@/lib/seed";
 import { useWeddingStore } from "@/lib/state/useWeddingStore";
-import type { WeddingGuest, WeddingSide } from "@/lib/types/domain";
+import type { WeddingEvent, WeddingGuest, WeddingSide } from "@/lib/types/domain";
 
 const RELATION_OPTIONS = [
   "Bride's College Friend",
@@ -73,24 +76,24 @@ function daysUntil(isoDate: string): number {
 }
 
 // ============================================================================
-// SCREEN 2: 30-SECOND PROFILE SETUP (1 TO 3 MULTI-PHOTO UPLOADER)
+// SCREEN 1 & 2: QR / PIN ENTRY + 30-SECOND PROFILE SETUP
 // ============================================================================
-function ProfileSetupScreen({
-  eventPin,
-  coupleNames,
-  verifiedPhone,
-  onCompleted,
+function OnboardingFlow({
+  initialPin,
+  onJoined,
 }: {
-  eventPin: string;
-  coupleNames: string;
-  verifiedPhone: string;
-  onCompleted: () => Promise<void>;
+  initialPin: string;
+  onJoined: () => Promise<void>;
 }) {
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [photos, setPhotos] = useState<Array<{ file: File; previewUrl: string }>>(
-    []
-  );
-  const [draggingOver, setDraggingOver] = useState(false);
+  const [step, setStep] = useState<1 | 2>(1);
+  const [pin, setPin] = useState(initialPin || DEMO_CREDENTIALS.eventPin);
+  const [phone, setPhone] = useState("+91 98765 00111");
+  const [eventPreview, setEventPreview] = useState<WeddingEvent | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [isPending, startTransition] = useTransition();
+
+  // Screen 2: 30-Second Profile Setup
+  const [photoDataUrl, setPhotoDataUrl] = useState<string | undefined>(undefined);
   const [fullName, setFullName] = useState("");
   const [age, setAge] = useState("27");
   const [profession, setProfession] = useState("");
@@ -98,75 +101,56 @@ function ProfileSetupScreen({
   const [relationTag, setRelationTag] = useState(RELATION_OPTIONS[0]!);
   const [promptAnswer, setPromptAnswer] = useState(PROMPT_SUGGESTIONS[0]!);
   const [instagramHandle, setInstagramHandle] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [isPending, startTransition] = useTransition();
 
-  const addFiles = (incoming: FileList | null) => {
-    if (!incoming) return;
+  const handleVerifyPin = (e: React.FormEvent) => {
+    e.preventDefault();
     setError(null);
-    const remaining = 3 - photos.length;
-    if (remaining <= 0) {
-      setError("Maximum 3 photos allowed.");
-      return;
-    }
-
-    const validFiles = Array.from(incoming)
-      .filter((f) => ["image/jpeg", "image/png", "image/webp"].includes(f.type))
-      .slice(0, remaining);
-
-    if (validFiles.length === 0) {
-      setError("Please select JPEG, PNG, or WebP images (max 5MB each).");
-      return;
-    }
-
-    for (const file of validFiles) {
-      if (file.size > 5 * 1024 * 1024) {
-        setError(`${file.name} exceeds 5MB limit.`);
-        continue;
+    startTransition(async () => {
+      const res = await lookupEventByPinAction(pin);
+      if (!res.ok) {
+        setError(res.error);
+        return;
       }
-      const previewUrl = URL.createObjectURL(file);
-      setPhotos((prev) => [...prev.slice(0, 2), { file, previewUrl }]);
-    }
-  };
-
-  const movePhoto = (idx: number, dir: -1 | 1) => {
-    const nextIdx = idx + dir;
-    if (nextIdx < 0 || nextIdx >= photos.length) return;
-    setPhotos((prev) => {
-      const copy = [...prev];
-      const item = copy[idx]!;
-      copy[idx] = copy[nextIdx]!;
-      copy[nextIdx] = item;
-      return copy;
+      setEventPreview(res.event);
+      setStep(2);
     });
   };
 
-  const removePhoto = (idx: number) => {
-    setPhotos((prev) => prev.filter((_, i) => i !== idx));
+  const handleDemoLogin = () => {
+    setError(null);
+    startTransition(async () => {
+      await enterDemoGuestAction();
+      await onJoined();
+    });
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 320;
+        canvas.height = 400;
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, 320, 400);
+          setPhotoDataUrl(canvas.toDataURL("image/jpeg", 0.78));
+        }
+      };
+      if (typeof reader.result === "string") img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSubmitProfile = (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (photos.length < 1 || photos.length > 3) {
-      setError("Upload between 1 and 3 photos before continuing.");
-      return;
-    }
-
     startTransition(async () => {
-      const formData = new FormData();
-      for (const p of photos) {
-        formData.append("photos", p.file);
-      }
-
-      const uploadRes = await uploadGuestPhotos(formData);
-      if (!uploadRes.ok) {
-        setError(uploadRes.error);
-        return;
-      }
-
-      const joinRes = await joinEvent({
-        eventPin,
+      const res = await joinEvent({
+        eventPin: pin,
         fullName,
         age: Number(age),
         profession,
@@ -174,24 +158,26 @@ function ProfileSetupScreen({
         relationTag,
         promptAnswer,
         instagramHandle,
-        photoUrls: uploadRes.photoUrls,
+        photoDataUrl,
       });
-
-      if (!joinRes.ok) {
-        setError(joinRes.error);
+      if (!res.ok) {
+        setError(res.error);
         return;
       }
-      await onCompleted();
+      await onJoined();
     });
   };
 
   return (
-    <main className="mx-auto min-h-screen max-w-md px-4 py-6">
-      <div className="mb-4 flex items-center justify-between">
-        <Badge variant="success">
-          <CheckCircle2 className="h-3 w-3" /> {verifiedPhone} Verified
-        </Badge>
-        <Badge variant="gold">30s Profile Setup</Badge>
+    <main className="mx-auto min-h-screen max-w-md px-4 py-7">
+      <div className="mb-5 flex items-center justify-between">
+        <Link
+          href="/"
+          className="inline-flex items-center gap-1 text-xs font-medium text-maroon hover:underline"
+        >
+          <ArrowLeft className="h-4 w-4" /> Back
+        </Link>
+        <Badge variant="gold">Screen {step} of 2</Badge>
       </div>
 
       {error && (
@@ -200,250 +186,237 @@ function ProfileSetupScreen({
         </div>
       )}
 
-      <Card className="space-y-4 p-5">
-        <div>
-          <p className="text-[11px] font-bold uppercase tracking-wider text-maroon">
-            {coupleNames}
+      {step === 1 ? (
+        <Card className="space-y-4 p-5">
+          <div className="flex items-center gap-2">
+            <QrCode className="h-5 w-5 text-maroon" />
+            <h1 className="font-serif text-xl font-bold text-charcoal">
+              Enter Wedding PIN
+            </h1>
+          </div>
+          <p className="text-xs text-stone-600">
+            Scan the venue QR code or enter the 6-digit PIN from your wedding
+            welcome desk.
           </p>
-          <h1 className="font-serif text-xl font-bold text-charcoal">
-            Create Your Wedding Card
-          </h1>
-        </div>
 
-        <form onSubmit={handleSubmit} className="space-y-3.5">
-          {/* Multi-Photo Uploader (1 to 3 photos) */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-semibold text-stone-700">
-                Your Photos (1 required, up to 3)
-              </label>
-              <span className="text-[11px] font-semibold text-maroon">
-                {photos.length} / 3 uploaded
-              </span>
-            </div>
-
-            <div
-              onDragOver={(e) => {
-                e.preventDefault();
-                setDraggingOver(true);
-              }}
-              onDragLeave={() => setDraggingOver(false)}
-              onDrop={(e) => {
-                e.preventDefault();
-                setDraggingOver(false);
-                addFiles(e.dataTransfer.files);
-              }}
-              onClick={() => fileInputRef.current?.click()}
-              className={`cursor-pointer rounded-2xl border-2 border-dashed p-4 text-center transition ${
-                draggingOver
-                  ? "border-maroon bg-maroon/5"
-                  : "border-gold/60 bg-ivory hover:border-maroon/60"
-              }`}
-            >
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                multiple
-                onChange={(e) => addFiles(e.target.files)}
-                className="hidden"
-              />
-              <ImagePlus className="mx-auto mb-1.5 h-6 w-6 text-maroon" />
-              <p className="text-xs font-semibold text-charcoal">
-                Tap to pick from gallery / camera or drag &amp; drop
-              </p>
-              <p className="text-[10px] text-stone-500">
-                JPEG, PNG, WebP &middot; max 5MB per photo
-              </p>
-            </div>
-
-            {photos.length > 0 && (
-              <div className="grid grid-cols-3 gap-2 pt-1">
-                {photos.map((p, idx) => (
-                  <div
-                    key={p.previewUrl}
-                    className="relative overflow-hidden rounded-2xl border border-gold/60 bg-white"
-                  >
-                    <img
-                      src={p.previewUrl}
-                      alt={`Upload ${idx + 1}`}
-                      className="h-28 w-full object-cover"
-                    />
-                    <span className="absolute left-1.5 top-1.5 rounded-full bg-maroon px-1.5 py-0.5 text-[10px] font-bold text-gold">
-                      {idx === 0 ? "Main" : idx + 1}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => removePhoto(idx)}
-                      aria-label="Remove photo"
-                      className="absolute right-1 top-1 rounded-full bg-charcoal/75 p-1 text-white"
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                    <div className="flex justify-between bg-ivory px-1.5 py-1">
-                      <button
-                        type="button"
-                        disabled={idx === 0}
-                        onClick={() => movePhoto(idx, -1)}
-                        className="rounded p-0.5 text-stone-600 disabled:opacity-30"
-                        aria-label="Move photo left"
-                      >
-                        <ArrowLeft className="h-3 w-3" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={idx === photos.length - 1}
-                        onClick={() => movePhoto(idx, 1)}
-                        className="rounded p-0.5 text-stone-600 disabled:opacity-30"
-                        aria-label="Move photo right"
-                      >
-                        <ArrowRight className="h-3 w-3" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Side Selector */}
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => setSide("BRIDE")}
-              className={`rounded-2xl border p-3 text-left transition ${
-                side === "BRIDE"
-                  ? "border-maroon bg-maroon/10 text-maroon-dark"
-                  : "border-stone-200 bg-white"
-              }`}
-            >
-              <p className="text-xs font-bold">Team Bride</p>
-              <p className="text-[11px] text-stone-600">Ladkiwale</p>
-            </button>
-            <button
-              type="button"
-              onClick={() => setSide("GROOM")}
-              className={`rounded-2xl border p-3 text-left transition ${
-                side === "GROOM"
-                  ? "border-maroon bg-maroon/10 text-maroon-dark"
-                  : "border-stone-200 bg-white"
-              }`}
-            >
-              <p className="text-xs font-bold">Team Groom</p>
-              <p className="text-[11px] text-stone-600">Ladkewale</p>
-            </button>
-          </div>
-
-          <div className="grid grid-cols-3 gap-2.5">
-            <div className="col-span-2">
-              <label className="mb-1 block text-xs font-semibold text-stone-600">
-                Name
-              </label>
-              <Input
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                placeholder="Aditi Sharma"
-                required
-              />
-            </div>
+          <form onSubmit={handleVerifyPin} className="space-y-3">
             <div>
               <label className="mb-1 block text-xs font-semibold text-stone-600">
-                Age (18+)
+                6-Digit Event PIN
               </label>
               <Input
-                type="number"
-                min={18}
-                max={99}
-                value={age}
-                onChange={(e) => setAge(e.target.value)}
+                value={pin}
+                onChange={(e) => setPin(e.target.value)}
+                maxLength={6}
+                inputMode="numeric"
+                placeholder="241208"
+                className="font-mono text-lg tracking-widest"
                 required
               />
             </div>
-          </div>
 
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-stone-600">
-              Profession
-            </label>
-            <Input
-              value={profession}
-              onChange={(e) => setProfession(e.target.value)}
-              placeholder="Product Designer, Mumbai"
-              required
-            />
-          </div>
-
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-stone-600">
-              Connection to Couple
-            </label>
-            <select
-              value={relationTag}
-              onChange={(e) => setRelationTag(e.target.value)}
-              className="min-h-11 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm"
-            >
-              {RELATION_OPTIONS.map((rel) => (
-                <option key={rel} value={rel}>
-                  {rel}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-stone-600">
-              Find me near the...
-            </label>
-            <div className="mb-1.5 flex flex-wrap gap-1.5">
-              {PROMPT_SUGGESTIONS.map((s) => (
-                <button
-                  key={s}
-                  type="button"
-                  onClick={() => setPromptAnswer(s)}
-                  className="rounded-full border border-gold/50 bg-gold-light/60 px-2.5 py-0.5 text-[11px] font-medium text-maroon-dark"
-                >
-                  {s}
-                </button>
-              ))}
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-stone-600">
+                Mobile Number (Verification)
+              </label>
+              <Input
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="+91 98765 00111"
+                required
+              />
             </div>
-            <Input
-              value={promptAnswer}
-              onChange={(e) => setPromptAnswer(e.target.value)}
-              required
-            />
-          </div>
 
+            <Button type="submit" size="lg" className="w-full" disabled={isPending}>
+              {isPending ? "Checking PIN..." : "Continue to 30s Profile"}
+            </Button>
+          </form>
+
+          <div className="border-t border-stone-200 pt-3">
+            <Button
+              type="button"
+              variant="gold"
+              size="md"
+              className="w-full"
+              onClick={handleDemoLogin}
+              disabled={isPending}
+            >
+              <UserCheck className="h-4 w-4" />
+              Instant Demo Login (Kabir Malhotra)
+            </Button>
+          </div>
+        </Card>
+      ) : (
+        <Card className="space-y-4 p-5">
           <div>
-            <label className="mb-1 block text-xs font-semibold text-stone-600">
-              Instagram Handle (hidden until mutual match)
-            </label>
-            <Input
-              value={instagramHandle}
-              onChange={(e) => setInstagramHandle(e.target.value)}
-              placeholder="@yourhandle"
-            />
+            <p className="text-[11px] font-bold uppercase tracking-wider text-maroon">
+              {eventPreview?.couple_names ?? "Wedding Check-In"}
+            </p>
+            <h1 className="font-serif text-xl font-bold text-charcoal">
+              30-Second Profile Setup
+            </h1>
           </div>
 
-          <Button
-            type="submit"
-            size="lg"
-            className="w-full"
-            disabled={isPending || photos.length < 1}
-          >
-            {isPending
-              ? "Uploading & Creating Profile..."
-              : photos.length < 1
-              ? "Upload at least 1 photo to continue"
-              : "Start Discovering Guests"}
-          </Button>
-        </form>
-      </Card>
+          <form onSubmit={handleSubmitProfile} className="space-y-3.5">
+            {/* Photo Upload with Verified Badge */}
+            <div className="flex items-center gap-3 rounded-2xl border border-gold/40 bg-ivory p-3">
+              {photoDataUrl ? (
+                <img
+                  src={photoDataUrl}
+                  alt="Your photo"
+                  className="h-16 w-14 rounded-xl border border-gold object-cover"
+                />
+              ) : (
+                <div className="flex h-16 w-14 items-center justify-center rounded-xl bg-maroon/10 text-maroon">
+                  <Camera className="h-6 w-6" />
+                </div>
+              )}
+              <div className="flex-1">
+                <label className="block text-xs font-semibold text-charcoal">
+                  Profile Photo
+                </label>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={handlePhotoUpload}
+                  className="mt-1 block w-full text-xs text-stone-600 file:mr-2 file:rounded-lg file:border-0 file:bg-maroon file:px-2.5 file:py-1 file:text-xs file:font-semibold file:text-ivory"
+                />
+                <p className="mt-1 inline-flex items-center gap-1 text-[10px] font-medium text-emerald-700">
+                  <CheckCircle2 className="h-3 w-3" /> Verified Guest Badge Included
+                </p>
+              </div>
+            </div>
+
+            {/* Side Selector */}
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setSide("BRIDE")}
+                className={`rounded-2xl border p-3 text-left transition ${
+                  side === "BRIDE"
+                    ? "border-maroon bg-maroon/10 text-maroon-dark"
+                    : "border-stone-200 bg-white"
+                }`}
+              >
+                <p className="text-xs font-bold">Team Bride</p>
+                <p className="text-[11px] text-stone-600">Ladkiwale</p>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSide("GROOM")}
+                className={`rounded-2xl border p-3 text-left transition ${
+                  side === "GROOM"
+                    ? "border-maroon bg-maroon/10 text-maroon-dark"
+                    : "border-stone-200 bg-white"
+                }`}
+              >
+                <p className="text-xs font-bold">Team Groom</p>
+                <p className="text-[11px] text-stone-600">Ladkewale</p>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2.5">
+              <div className="col-span-2">
+                <label className="mb-1 block text-xs font-semibold text-stone-600">
+                  Name
+                </label>
+                <Input
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  placeholder="Aditi Sharma"
+                  required
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-stone-600">
+                  Age (18+)
+                </label>
+                <Input
+                  type="number"
+                  min={18}
+                  max={99}
+                  value={age}
+                  onChange={(e) => setAge(e.target.value)}
+                  required
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-stone-600">
+                Profession
+              </label>
+              <Input
+                value={profession}
+                onChange={(e) => setProfession(e.target.value)}
+                placeholder="Product Designer, Mumbai"
+                required
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-stone-600">
+                Connection to Couple
+              </label>
+              <select
+                value={relationTag}
+                onChange={(e) => setRelationTag(e.target.value)}
+                className="min-h-11 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm"
+              >
+                {RELATION_OPTIONS.map((rel) => (
+                  <option key={rel} value={rel}>
+                    {rel}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-stone-600">
+                Find me near the...
+              </label>
+              <div className="mb-1.5 flex flex-wrap gap-1.5">
+                {PROMPT_SUGGESTIONS.map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => setPromptAnswer(s)}
+                    className="rounded-full border border-gold/50 bg-gold-light/60 px-2.5 py-0.5 text-[11px] font-medium text-maroon-dark"
+                  >
+                    {s}
+                  </button>
+                ))}
+              </div>
+              <Input
+                value={promptAnswer}
+                onChange={(e) => setPromptAnswer(e.target.value)}
+                required
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-stone-600">
+                Instagram Handle (hidden until mutual match)
+              </label>
+              <Input
+                value={instagramHandle}
+                onChange={(e) => setInstagramHandle(e.target.value)}
+                placeholder="@yourhandle"
+              />
+            </div>
+
+            <Button type="submit" size="lg" className="w-full" disabled={isPending}>
+              {isPending ? "Joining Wedding..." : "Start Discovering Guests"}
+            </Button>
+          </form>
+        </Card>
+      )}
     </main>
   );
 }
 
 // ============================================================================
-// SCREEN 3: DISCOVER SWIPE CARD WITH STORY-STYLE TAP PHOTO CAROUSEL
+// SCREEN 3: DISCOVER (SWIPE DECK)
 // ============================================================================
 function SwipeCard({
   guest,
@@ -454,34 +427,10 @@ function SwipeCard({
   isTop: boolean;
   onSwipe: (liked: boolean) => void;
 }) {
-  const [photoIndex, setPhotoIndex] = useState(0);
-  const pointerStartX = useRef<number | null>(null);
   const x = useMotionValue(0);
   const rotate = useTransform(x, [-220, 220], [-14, 14]);
   const likeOpacity = useTransform(x, [30, 120], [0, 1]);
   const passOpacity = useTransform(x, [-120, -30], [1, 0]);
-
-  const photos = guest.photo_urls;
-  const activePhoto = photos[photoIndex] ?? photos[0] ?? "";
-
-  const handlePhotoTap = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (photos.length <= 1) return;
-    if (
-      pointerStartX.current !== null &&
-      Math.abs(e.clientX - pointerStartX.current) > 10
-    ) {
-      return;
-    }
-    const rect = e.currentTarget.getBoundingClientRect();
-    const isLeftHalf = e.clientX - rect.left < rect.width / 2;
-    setPhotoIndex((prev) =>
-      isLeftHalf
-        ? prev === 0
-          ? photos.length - 1
-          : prev - 1
-        : (prev + 1) % photos.length
-    );
-  };
 
   return (
     <motion.div
@@ -501,60 +450,33 @@ function SwipeCard({
       className={`absolute inset-0 ${isTop ? "z-20 cursor-grab active:cursor-grabbing" : "z-10 pointer-events-none"}`}
     >
       <Card className="flex h-full flex-col overflow-hidden border-gold/40">
-        <div
-          onPointerDown={(e) => {
-            pointerStartX.current = e.clientX;
-          }}
-          onClick={handlePhotoTap}
-          className="relative h-64 w-full shrink-0 overflow-hidden bg-maroon-dark"
-        >
+        <div className="relative h-64 w-full shrink-0 overflow-hidden bg-maroon-dark">
           <img
-            src={activePhoto}
-            alt={`${guest.full_name} photo ${photoIndex + 1}`}
+            src={guest.photo_url}
+            alt={guest.full_name}
             className="h-full w-full object-cover"
             draggable={false}
           />
-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-charcoal/85 via-charcoal/20 to-transparent" />
-
-          {photos.length > 1 && (
-            <div className="pointer-events-none absolute inset-x-3 top-2.5 z-10 flex gap-1">
-              {photos.map((_, idx) => (
-                <div
-                  key={idx}
-                  className="h-1 flex-1 overflow-hidden rounded-full bg-white/35"
-                >
-                  <div
-                    className={`h-full rounded-full transition-all ${
-                      idx === photoIndex
-                        ? "w-full bg-gold"
-                        : idx < photoIndex
-                        ? "w-full bg-white/85"
-                        : "w-0"
-                    }`}
-                  />
-                </div>
-              ))}
-            </div>
-          )}
+          <div className="absolute inset-0 bg-gradient-to-t from-charcoal/85 via-charcoal/20 to-transparent" />
 
           {isTop && (
             <>
               <motion.div
                 style={{ opacity: likeOpacity }}
-                className="pointer-events-none absolute left-5 top-8 -rotate-12 rounded-xl border-2 border-emerald-400 bg-emerald-950/80 px-3 py-1 text-sm font-bold text-emerald-300"
+                className="absolute left-5 top-5 -rotate-12 rounded-xl border-2 border-emerald-400 bg-emerald-950/80 px-3 py-1 text-sm font-bold text-emerald-300"
               >
                 LIKE ♥
               </motion.div>
               <motion.div
                 style={{ opacity: passOpacity }}
-                className="pointer-events-none absolute right-5 top-8 rotate-12 rounded-xl border-2 border-rose-400 bg-rose-950/80 px-3 py-1 text-sm font-bold text-rose-200"
+                className="absolute right-5 top-5 rotate-12 rounded-xl border-2 border-rose-400 bg-rose-950/80 px-3 py-1 text-sm font-bold text-rose-200"
               >
                 PASS
               </motion.div>
             </>
           )}
 
-          <div className="pointer-events-none absolute left-3.5 top-6 flex gap-1.5">
+          <div className="absolute left-3.5 top-3.5 flex gap-1.5">
             <Badge variant="gold" className="bg-ivory/95 text-maroon-dark">
               {guest.side === "BRIDE"
                 ? "Team Bride · Ladkiwale"
@@ -562,7 +484,7 @@ function SwipeCard({
             </Badge>
           </div>
 
-          <div className="pointer-events-none absolute bottom-3.5 left-4 right-4 text-ivory">
+          <div className="absolute bottom-3.5 left-4 right-4 text-ivory">
             <h2 className="font-serif text-2xl font-bold">
               {guest.full_name}, {guest.age}
             </h2>
@@ -589,10 +511,7 @@ function SwipeCard({
             </div>
           </div>
           <p className="text-center text-[11px] text-stone-400">
-            {photos.length > 1
-              ? `Tap photo sides to view ${photos.length} photos · `
-              : ""}
-            Instagram unlocks on mutual match
+            Instagram stays private until you match
           </p>
         </div>
       </Card>
@@ -603,8 +522,13 @@ function SwipeCard({
 // ============================================================================
 // MAIN GUEST APP (/app)
 // ============================================================================
-export function GuestApp({ initialData }: { initialData: GuestAppState }) {
-  const router = useRouter();
+export function GuestApp({
+  initialData,
+  initialPin,
+}: {
+  initialData: GuestAppState;
+  initialPin: string;
+}) {
   const queryClient = useQueryClient();
   const {
     activeTab,
@@ -687,19 +611,8 @@ export function GuestApp({ initialData }: { initialData: GuestAppState }) {
     [data.candidates, dismissedIds, sideFilter]
   );
 
-  if (data.phase === "profile_setup") {
-    return (
-      <ProfileSetupScreen
-        eventPin={data.verifiedPin ?? ""}
-        coupleNames={data.event?.couple_names ?? "Your Wedding"}
-        verifiedPhone={data.verifiedPhone ?? ""}
-        onCompleted={refreshAll}
-      />
-    );
-  }
-
-  if (data.phase !== "active" || !data.event || !data.currentGuest) {
-    return null;
+  if (!data.authenticated || !data.event || !data.currentGuest) {
+    return <OnboardingFlow initialPin={initialPin} onJoined={refreshAll} />;
   }
 
   const currentCard = filteredCandidates[0];
@@ -750,13 +663,15 @@ export function GuestApp({ initialData }: { initialData: GuestAppState }) {
   const handleLogout = () => {
     startTransition(async () => {
       await logoutGuestAction();
-      router.push("/");
-      router.refresh();
+      setDismissedIds([]);
+      setActiveChatMatchId(null);
+      await refreshAll();
     });
   };
 
   return (
     <div className="mx-auto min-h-screen max-w-md pb-24">
+      {/* Header + Expiry Countdown Banner */}
       <header className="sticky top-0 z-30 border-b border-gold/30 bg-ivory/95 px-4 pb-3 pt-3 backdrop-blur-md">
         <div className="flex items-center justify-between">
           <div>
@@ -787,9 +702,11 @@ export function GuestApp({ initialData }: { initialData: GuestAppState }) {
       </header>
 
       <main className="px-4 pt-4">
+        {/* TAB 1: DISCOVER */}
         {activeTab === "discover" && (
           <div className="space-y-3">
-            <div className="grid grid-cols-3 gap-1.5 rounded-2xl border border-gold/30 bg-white p-1">
+            {/* Simple Filter Toggle: All | Team Bride | Team Groom */}
+            <div className="grid grid-cols-3 gap-1.5 rounded-2xl bg-white p-1 border border-gold/30">
               {(["ALL", "BRIDE", "GROOM"] as const).map((side) => (
                 <button
                   key={side}
@@ -812,7 +729,7 @@ export function GuestApp({ initialData }: { initialData: GuestAppState }) {
 
             {currentCard ? (
               <>
-                <div className="relative h-[455px] w-full">
+                <div className="relative h-[450px] w-full">
                   <AnimatePresence>
                     {nextCard && (
                       <SwipeCard
@@ -831,6 +748,7 @@ export function GuestApp({ initialData }: { initialData: GuestAppState }) {
                   </AnimatePresence>
                 </div>
 
+                {/* Pass (✕) or Like (♥) */}
                 <div className="flex items-center justify-center gap-8 pt-2">
                   <button
                     type="button"
@@ -877,6 +795,7 @@ export function GuestApp({ initialData }: { initialData: GuestAppState }) {
           </div>
         )}
 
+        {/* TAB 2: MATCHES & CHAT */}
         {activeTab === "matches" && !selectedMatch && (
           <div className="space-y-3">
             <div className="flex items-center justify-between">
@@ -907,7 +826,7 @@ export function GuestApp({ initialData }: { initialData: GuestAppState }) {
                   >
                     <Card className="flex items-center gap-3 p-3.5 transition hover:border-gold">
                       <img
-                        src={m.partner.photo_urls[0] ?? ""}
+                        src={m.partner.photo_url}
                         alt={m.partner.full_name}
                         className="h-14 w-14 shrink-0 rounded-2xl border border-gold object-cover"
                       />
@@ -951,7 +870,7 @@ export function GuestApp({ initialData }: { initialData: GuestAppState }) {
                   <ArrowLeft className="h-5 w-5" />
                 </button>
                 <img
-                  src={selectedMatch.partner.photo_urls[0] ?? ""}
+                  src={selectedMatch.partner.photo_url}
                   alt={selectedMatch.partner.full_name}
                   className="h-10 w-10 rounded-full border border-gold object-cover"
                 />
@@ -1029,7 +948,7 @@ export function GuestApp({ initialData }: { initialData: GuestAppState }) {
         )}
       </main>
 
-      {/* Celebratory Match Popup */}
+      {/* Celebratory "It's a Wedding Match!" Popup */}
       <AnimatePresence>
         {celebrationMatch && (
           <motion.div
@@ -1079,7 +998,7 @@ export function GuestApp({ initialData }: { initialData: GuestAppState }) {
               </p>
 
               <img
-                src={celebrationMatch.partner.photo_urls[0] ?? ""}
+                src={celebrationMatch.partner.photo_url}
                 alt={celebrationMatch.partner.full_name}
                 className="mx-auto my-4 h-28 w-24 rounded-2xl border-2 border-gold object-cover"
               />
@@ -1118,7 +1037,7 @@ export function GuestApp({ initialData }: { initialData: GuestAppState }) {
         )}
       </AnimatePresence>
 
-      {/* Minimal 2-Tab Bottom Navigation */}
+      {/* Minimal 2-Tab Bottom Navigation: Discover & Matches */}
       <nav
         aria-label="Guest Navigation"
         className="fixed bottom-0 left-1/2 z-40 w-full max-w-md -translate-x-1/2 border-t border-gold/40 bg-white/95 px-4 py-2 backdrop-blur-md"
